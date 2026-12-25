@@ -1,7 +1,7 @@
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.cricket import TEAMS_BY_MATCH
-from app.simulator import get_match_balls_since
+from app.simulator import get_match_balls_window
 
 router = APIRouter(tags=["ws"])
 
@@ -29,7 +29,21 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
     client = hub.register(match_id, websocket, since)
     try:
         # 2. Query and enqueue retained balls after `since`.
-        replay_balls = await get_match_balls_since(session_factory, match_id, since)
+        replay_balls, min_retained_seq, truncated = await get_match_balls_window(
+            session_factory, match_id, since
+        )
+        if truncated:
+            # Non-ball control event (no "seq") telling the client to reload and show a notice.
+            ok = await hub.enqueue_replay(
+                client,
+                {
+                    "type": "resync",
+                    "reason": "stale_since",
+                    "minRetainedSeq": min_retained_seq,
+                },
+            )
+            if not ok:
+                return
         for ball in replay_balls:
             ok = await hub.enqueue_replay(client, ball)
             if not ok:

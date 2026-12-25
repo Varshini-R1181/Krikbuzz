@@ -86,10 +86,28 @@ export async function fetchMatches(): Promise<MatchSummary[]> {
   return data.matches;
 }
 
-export async function fetchBalls(matchId: string, since: number): Promise<BallMessage[]> {
-  const data = await requestJson<{ balls: BallMessage[] }>(
+export interface BallsWindowResponse {
+  balls: BallMessage[];
+  minRetainedSeq: number | null;
+  truncated: boolean;
+}
+
+export async function fetchBallsWindow(
+  matchId: string,
+  since: number
+): Promise<BallsWindowResponse> {
+  const data = await requestJson<Partial<BallsWindowResponse> & { balls: BallMessage[] }>(
     `/api/matches/${encodeURIComponent(matchId)}/balls?since=${encodeURIComponent(String(since))}`
   );
+  return {
+    balls: data.balls,
+    minRetainedSeq: typeof data.minRetainedSeq === "number" ? data.minRetainedSeq : null,
+    truncated: Boolean(data.truncated),
+  };
+}
+
+export async function fetchBalls(matchId: string, since: number): Promise<BallMessage[]> {
+  const data = await fetchBallsWindow(matchId, since);
   return data.balls;
 }
 

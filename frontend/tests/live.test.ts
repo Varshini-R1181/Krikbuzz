@@ -6,6 +6,7 @@ import {
   formatOverBall,
   getBallBadge,
   getShortBallTone,
+  isSinceStale,
   mergeBall,
   parseBallMessage,
   pickNewerScorecard,
@@ -125,4 +126,12 @@ test("cursor advances only from balls received and ignores stale score summaries
   assert.equal(pickNewerScorecard(null, older), older);
   assert.equal(pickNewerScorecard(newer, older), newer);
   assert.equal(pickNewerScorecard(older, newer), newer);
+});
+
+test("isSinceStale flags cursors older than retained history", () => {
+  assert.equal(isSinceStale(0, 50), false);
+  assert.equal(isSinceStale(49, 50), false);
+  assert.equal(isSinceStale(50, 50), false);
+  assert.equal(isSinceStale(48, 50), true);
+  assert.equal(isSinceStale(10, null), false);
 });

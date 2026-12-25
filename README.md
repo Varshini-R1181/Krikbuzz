@@ -10,6 +10,9 @@ A real-time mobile-first cricket match centre with sequenced replay, over-by-ove
 - [x] Phase 5: Fan chat with rate limit (5/10s), EN/Hinglish blocklist + LLM moderation, and Chat UI (tested locally)
 - [x] Phase 6: Background AI commentary (cache, daily cap, template fallback) and grounded Ask the match (tested locally)
 
+## History Retention Limit
+To keep database storage bounded, the server retains the **last 12 cycles** of `demo` balls (older cycles are pruned on rollover; sequence numbers never reset). If a client reconnects with a `since` cursor older than the retained history (`since < minRetainedSeq - 1`), the API sets `truncated: true` and the WebSocket sends a `{"type": "resync", "reason": "stale_since", "minRetainedSeq": ...}` event so the UI reloads the latest match feed and shows a notice.
+
 ## AI Usage Log
 | Phase | Tool | Task | What I checked or changed |
 |---|---|---|---|

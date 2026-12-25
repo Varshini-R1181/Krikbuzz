@@ -250,13 +250,12 @@ async def test_server_restart_resumes_seq_and_state(tmp_path: Path):
         assert resumed_ball["innings"] == 1
 
 
-async def test_cycle_rollover_prunes_older_than_3_cycles(app):
+async def test_cycle_rollover_prunes_older_than_12_cycles(app):
     sim = app.state.simulator
-    # Seed 4 cycles cleanly by completing innings 1 & 2 rapidly with overrides.
+    # Seed 13 cycles rapidly so stepping into cycle 14 triggers pruning to the last 12 cycles.
     async with app.state.session_factory() as session:
         seq = 0
-        for cycle in range(1, 5):
-            # 10 wickets in innings 1 (total 0 runs, target = 1)
+        for cycle in range(1, 14):
             for w in range(10):
                 seq += 1
                 session.add(
@@ -277,7 +276,6 @@ async def test_cycle_rollover_prunes_older_than_3_cycles(app):
                         legal=True,
                     )
                 )
-            # 1 ball chasing target 1 in innings 2 ends the cycle.
             seq += 1
             session.add(
                 Ball(
@@ -299,13 +297,59 @@ async def test_cycle_rollover_prunes_older_than_3_cycles(app):
 
     await sim.initialize()
     new_ball = await sim.step()
-    assert new_ball["cycle"] == 5
+    assert new_ball["cycle"] == 14
     assert new_ball["seq"] == seq + 1
 
     async with app.state.session_factory() as session:
         cycles = sorted(set((await session.execute(select(Ball.cycle))).scalars().all()))
-    # Only the last 3 cycles remain (3, 4, 5); cycles 1 and 2 were pruned.
-    assert cycles == [3, 4, 5]
+    # Only the last 12 cycles remain (3..14); cycles 1 and 2 were pruned.
+    assert cycles == list(range(3, 15))
+
+
+def test_stale_since_signals_truncated_rest_and_ws_resync(test_settings: Settings):
+    app = create_app(test_settings)
+    with TestClient(app) as client:
+        async def seed_pruned_window():
+            async with app.state.session_factory() as session:
+                for s in (50, 51, 52):
+                    session.add(
+                        Ball(
+                            seq=s,
+                            match_id=DEMO_MATCH_ID,
+                            cycle=13,
+                            innings=1,
+                            over=1,
+                            ball_in_over=s - 49,
+                            striker=TEAM_A.players[0],
+                            non_striker=TEAM_A.players[1],
+                            bowler=TEAM_B.players[6],
+                            runs_bat=1,
+                            extra_runs=0,
+                            legal=True,
+                        )
+                    )
+                await session.commit()
+
+        client.portal.call(seed_pruned_window)
+
+        # REST: since=10 < minRetainedSeq-1 (49) -> truncated=True.
+        stale = client.get("/api/matches/demo/balls?since=10").json()
+        assert stale["truncated"] is True
+        assert stale["minRetainedSeq"] == 50
+        assert [b["seq"] for b in stale["balls"]] == [50, 51, 52]
+
+        # REST: since=49 (no gap before 50) -> truncated=False.
+        exact = client.get("/api/matches/demo/balls?since=49").json()
+        assert exact["truncated"] is False
+
+        # WS: since=10 receives a non-ball resync notice (no seq) before retained balls.
+        with client.websocket_connect("/ws?matchId=demo&since=10") as ws:
+            first = ws.receive_json()
+            assert first["type"] == "resync"
+            assert first["minRetainedSeq"] == 50
+            assert "seq" not in first
+            balls = [ws.receive_json(), ws.receive_json(), ws.receive_json()]
+            assert [b["seq"] for b in balls] == [50, 51, 52]
 
 
 class FakeWebSocket:

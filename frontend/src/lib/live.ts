@@ -175,3 +175,10 @@ export function pickNewerScorecard(
   if (incoming.cycle === current.cycle && incoming.lastSeq >= current.lastSeq) return incoming;
   return current;
 }
+
+/**
+ * Return true when a client's reconnect cursor is older than retained history.
+ */
+export function isSinceStale(since: number, minRetainedSeq: number | null): boolean {
+  return since > 0 && minRetainedSeq !== null && since < minRetainedSeq - 1;
+}

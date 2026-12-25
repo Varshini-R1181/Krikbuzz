@@ -29,7 +29,7 @@ from app.ws_hub import WebSocketHub
 
 logger = logging.getLogger(__name__)
 
-RETAINED_CYCLES = 3
+RETAINED_CYCLES = 12
 
 # Realistic T20 outcome weights.
 _OUTCOMES: list[tuple[str, float]] = [
@@ -393,20 +393,38 @@ class MatchSimulator:
         return payload
 
 
-async def get_match_balls_since(
+async def get_match_balls_window(
     session_factory: async_sessionmaker[AsyncSession],
     match_id: str,
     since: int,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], int | None, bool]:
+    """Return (balls_after_since, min_retained_seq, truncated).
+
+    `truncated` is True when `since` is older than the retained 12-cycle history.
+    """
     effective_since = max(0, since)
     async with session_factory() as session:
+        min_seq_raw = await session.scalar(
+            select(func.min(Ball.seq)).where(Ball.match_id == match_id)
+        )
+        min_seq = int(min_seq_raw) if min_seq_raw is not None else None
         result = await session.execute(
             select(Ball)
             .where(Ball.match_id == match_id, Ball.seq > effective_since)
             .order_by(Ball.seq.asc())
         )
         balls = result.scalars().all()
-    return [serialize_ball(b) for b in balls]
+    truncated = effective_since > 0 and min_seq is not None and effective_since < min_seq - 1
+    return [serialize_ball(b) for b in balls], min_seq, truncated
+
+
+async def get_match_balls_since(
+    session_factory: async_sessionmaker[AsyncSession],
+    match_id: str,
+    since: int,
+) -> list[dict[str, Any]]:
+    balls, _, _ = await get_match_balls_window(session_factory, match_id, since)
+    return balls
 
 
 async def get_match_summary(

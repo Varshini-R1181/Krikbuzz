@@ -7,7 +7,7 @@ import PredictTab from "./components/PredictTab";
 import Scoreboard from "./components/Scoreboard";
 import TableTab from "./components/TableTab";
 import {
-  fetchBalls,
+  fetchBallsWindow,
   fetchChat,
   fetchCommentary,
   fetchLeaderboard,
@@ -77,6 +77,7 @@ export default function App() {
   });
   const [user, setUser] = useState<User | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [resyncNotice, setResyncNotice] = useState<string | null>(null);
 
   const lastSeqRef = useRef<number>(0);
   const lastOverKeyRef = useRef<string>("");
@@ -150,19 +151,29 @@ export default function App() {
     }
   }, []);
 
-  const loadInitialBalls = useCallback(async () => {
+  const loadInitialBalls = useCallback(async (replaceExisting = false) => {
     setBallsLoading(true);
     try {
-      const initial = await fetchBalls(MATCH_ID, 0);
+      const result = await fetchBallsWindow(MATCH_ID, 0);
+      if (result.truncated) {
+        setResyncNotice(
+          "You were away longer than the 12-cycle history limit. Reloaded the latest match feed."
+        );
+      }
       // Advance cursor synchronously from received balls before WS connects.
-      lastSeqRef.current = advanceCursorFromBalls(lastSeqRef.current, initial);
-      if (initial.length > 0) {
-        const tail = initial[initial.length - 1];
+      lastSeqRef.current = replaceExisting
+        ? advanceCursorFromBalls(0, result.balls)
+        : advanceCursorFromBalls(lastSeqRef.current, result.balls);
+      if (result.balls.length > 0) {
+        const tail = result.balls[result.balls.length - 1];
         lastOverKeyRef.current = `${tail.cycle}-${tail.innings}-${tail.over}`;
       }
       setBalls((prev) => {
+        if (replaceExisting) {
+          return result.balls.slice(-180);
+        }
         let current = prev;
-        for (const ball of initial) {
+        for (const ball of result.balls) {
           current = mergeBall(current, ball).balls;
         }
         return current;
@@ -236,6 +247,16 @@ export default function App() {
         try {
           parsed = JSON.parse(event.data);
         } catch {
+          return;
+        }
+        if (parsed && typeof parsed === "object" && (parsed as { type?: unknown }).type === "resync") {
+          setResyncNotice(
+            "You were away longer than the 12-cycle history limit. Reloaded the latest match feed."
+          );
+          void loadMatch();
+          void loadLeaderboard();
+          void loadCommentary();
+          void loadInitialBalls(true);
           return;
         }
         if (parsed && typeof parsed === "object" && (parsed as { type?: unknown }).type === "commentary") {
@@ -408,6 +429,18 @@ export default function App() {
       </div>
 
       <main className="main-content">
+        {resyncNotice && (
+          <div className="resync-notice" role="status" aria-live="polite">
+            <span>{resyncNotice}</span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setResyncNotice(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         {activeTab === "feed" && (
           <div id="panel-feed" role="tabpanel" aria-labelledby="tab-feed">
             <FeedTab
