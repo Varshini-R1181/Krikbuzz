@@ -20,7 +20,7 @@ class Settings:
     admin_password: str
     admin_name: str
     frontend_dist_dir: Path
-    sim_interval_seconds: float = 2.5
+    sim_interval_seconds: float = 2.0
     enable_simulator: bool = True
     ws_client_queue_size: int = 100
     ws_send_timeout_seconds: float = 2.0
@@ -68,7 +68,7 @@ def load_settings() -> Settings:
     dist_override = os.getenv("FRONTEND_DIST_DIR", "").strip()
     frontend_dist_dir = Path(dist_override) if dist_override else ROOT_DIR / "frontend" / "dist"
 
-    sim_interval_seconds = float(os.getenv("SIM_INTERVAL_SECONDS", "2.5"))
+    sim_interval_seconds = float(os.getenv("SIM_INTERVAL_SECONDS", "2.0"))
     enable_simulator = _parse_bool(os.getenv("ENABLE_SIMULATOR", "true"), default=True)
     ws_client_queue_size = int(os.getenv("WS_CLIENT_QUEUE_SIZE", "100"))
     ws_send_timeout_seconds = float(os.getenv("WS_SEND_TIMEOUT_SECONDS", "2.0"))

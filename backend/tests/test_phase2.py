@@ -452,3 +452,29 @@ def test_websocket_endpoint_replay_live_and_validation(test_settings: Settings):
             assert live["type"] == "ball"
             assert live["seq"] == 4
             assert isinstance(live["sentAt"], int)
+
+
+async def test_simulator_schedules_from_fixed_deadline_without_adding_db_time(app):
+    sim = app.state.simulator
+    sim.interval_seconds = 0.25
+    timestamps: list[float] = []
+    done = asyncio.Event()
+
+    async def slow_step():
+        timestamps.append(time.monotonic())
+        await asyncio.sleep(0.12)  # simulated DB write time
+        if len(timestamps) >= 4:
+            done.set()
+
+    orig_step = sim.step
+    sim.step = slow_step
+    try:
+        sim.start()
+        await asyncio.wait_for(done.wait(), timeout=2.0)
+    finally:
+        await sim.stop()
+        sim.step = orig_step
+
+    gaps = [timestamps[i] - timestamps[i - 1] for i in range(1, len(timestamps))]
+    # With fixed deadline, each gap is ~0.25s (NOT 0.25 + 0.12 = 0.37s).
+    assert all(gap < 0.32 for gap in gaps), f"Expected fixed-deadline gaps < 0.32s, got {gaps}"

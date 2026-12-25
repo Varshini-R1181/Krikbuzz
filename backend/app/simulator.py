@@ -246,7 +246,7 @@ class MatchSimulator:
         session_factory: async_sessionmaker[AsyncSession],
         hub: WebSocketHub,
         match_id: str = DEMO_MATCH_ID,
-        interval_seconds: float = 2.5,
+        interval_seconds: float = 2.0,
         seed: int | None = None,
         commentary_worker: Any = None,
         script: tuple[dict[str, Any], ...] | list[dict[str, Any]] | None = None,
@@ -293,15 +293,23 @@ class MatchSimulator:
 
     async def _run_loop(self) -> None:
         try:
+            next_deadline = time.monotonic()
             while not self._stop_event.is_set():
+                next_deadline += self.interval_seconds
                 try:
                     await self.step()
                 except Exception:
                     logger.exception("Simulator tick failed for match %s", self.match_id)
-                try:
-                    await asyncio.wait_for(self._stop_event.wait(), timeout=self.interval_seconds)
-                except asyncio.TimeoutError:
-                    pass
+                now = time.monotonic()
+                if next_deadline < now:
+                    # Avoid firing a tight burst if we ever fall behind a full interval.
+                    next_deadline = now
+                delay = next_deadline - now
+                if delay > 0:
+                    try:
+                        await asyncio.wait_for(self._stop_event.wait(), timeout=delay)
+                    except asyncio.TimeoutError:
+                        pass
         except asyncio.CancelledError:
             pass
 
