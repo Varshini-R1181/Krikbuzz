@@ -1,5 +1,12 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { ApiError, askMatch } from "../lib/api";
+import {
+  extractTranscript,
+  getSpeechRecognitionCtor,
+  mapSpeechError,
+  MAX_QUESTION_LENGTH,
+  type SpeechRecognitionLike,
+} from "../lib/speech";
 import type { AskResponse } from "../lib/types";
 
 interface AskTabProps {
@@ -17,8 +24,70 @@ const SUGGESTIONS = [
 export default function AskTab({ matchId, token }: AskTabProps) {
   const [question, setQuestion] = useState("");
   const [asking, setAsking] = useState(false);
+  const [listening, setListening] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<{ question: string; response: AskResponse }[]>([]);
+
+  const [speechSupported] = useState(() => getSpeechRecognitionCtor() !== null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      recognitionRef.current?.abort();
+      recognitionRef.current = null;
+    };
+  }, []);
+
+  function toggleVoiceInput() {
+    if (listening) {
+      recognitionRef.current?.stop();
+      return;
+    }
+
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) return;
+
+    setError(null);
+    const recognition = new Ctor();
+    recognition.lang = "en-IN";
+    recognition.continuous = false;
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+
+    recognition.onresult = (event) => {
+      const transcript = extractTranscript(event, MAX_QUESTION_LENGTH);
+      if (transcript) {
+        // Put transcript in the input box so the user can review/edit before sending.
+        setQuestion(transcript);
+        inputRef.current?.focus();
+      } else {
+        setError(mapSpeechError("no-speech"));
+      }
+    };
+
+    recognition.onerror = (event) => {
+      const message = mapSpeechError(event.error);
+      if (message) {
+        setError(message);
+      }
+    };
+
+    recognition.onend = () => {
+      setListening(false);
+      recognitionRef.current = null;
+    };
+
+    recognitionRef.current = recognition;
+    try {
+      setListening(true);
+      recognition.start();
+    } catch {
+      setListening(false);
+      recognitionRef.current = null;
+      setError(mapSpeechError("default"));
+    }
+  }
 
   async function submitQuestion(text: string) {
     const cleaned = text.trim();
@@ -77,18 +146,54 @@ export default function AskTab({ matchId, token }: AskTabProps) {
           Ask a match question
         </label>
         <input
+          ref={inputRef}
           id="ask-input"
           type="text"
           value={question}
-          maxLength={300}
+          maxLength={MAX_QUESTION_LENGTH}
           onChange={(e) => setQuestion(e.target.value)}
           placeholder="Ask about score, run rate, top scorer..."
           disabled={asking}
         />
+        {speechSupported && (
+          <button
+            type="button"
+            className={`btn btn-secondary btn-icon mic-btn ${listening ? "mic-btn-active" : ""}`}
+            aria-label={listening ? "Stop voice input" : "Ask by voice"}
+            aria-pressed={listening}
+            disabled={asking}
+            onClick={toggleVoiceInput}
+            title={listening ? "Stop listening" : "Speak your question"}
+          >
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="9" y="2" width="6" height="12" rx="3" />
+              <path d="M5 10a7 7 0 0 0 14 0" />
+              <line x1="12" y1="17" x2="12" y2="22" />
+              <line x1="8" y1="22" x2="16" y2="22" />
+            </svg>
+          </button>
+        )}
         <button type="submit" className="btn btn-primary" disabled={asking || !question.trim()}>
           {asking ? "..." : "Ask"}
         </button>
       </form>
+
+      {listening && (
+        <p className="listening-status" role="status" aria-live="polite">
+          <span className="listening-dot" aria-hidden="true" />
+          Listening... speak your question, then review it before sending.
+        </p>
+      )}
 
       {error && (
         <p className="feedback feedback-error" role="alert">
