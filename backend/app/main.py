@@ -1,0 +1,143 @@
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app import models  # noqa: F401 - register ORM tables with Base.metadata
+from app.auth import hash_password
+from app.commentary import CommentaryWorker
+from app.config import Settings, load_settings
+from app.cricket import DEMO_MATCH_ID
+from app.db import Base, make_engine, make_session_factory
+from app.demo_match import DEMO_MATCH_SCRIPT
+from app.llm import LLMClient
+from app.models import User
+from app.rate_limit import SlidingWindowRateLimiter
+from app.routes import ask as ask_routes
+from app.routes import auth as auth_routes
+from app.routes import chat as chat_routes
+from app.routes import health as health_routes
+from app.routes import matches as matches_routes
+from app.routes import predictions as predictions_routes
+from app.routes import ws as ws_routes
+from app.simulator import MatchSimulator
+from app.ws_hub import WebSocketHub
+
+
+async def seed_admin(session_factory: async_sessionmaker[AsyncSession], settings: Settings) -> None:
+    if not settings.admin_email or not settings.admin_password:
+        return
+    async with session_factory() as session:
+        result = await session.execute(select(User).where(User.email == settings.admin_email))
+        existing = result.scalar_one_or_none()
+        if existing is None:
+            admin = User(
+                email=settings.admin_email,
+                pw_hash=hash_password(settings.admin_password),
+                name=settings.admin_name,
+                role="admin",
+            )
+            session.add(admin)
+            await session.commit()
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    cfg = settings or load_settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        engine = make_engine(cfg.database_url)
+        session_factory = make_session_factory(engine)
+        hub = WebSocketHub(
+            max_queue_size=cfg.ws_client_queue_size,
+            send_timeout_seconds=cfg.ws_send_timeout_seconds,
+        )
+        llm = LLMClient(cfg)
+        commentary_worker = CommentaryWorker(
+            session_factory=session_factory,
+            hub=hub,
+            llm_client=llm,
+            daily_cap=cfg.gemini_daily_cap_commentary,
+            batch_size=cfg.commentary_batch_size,
+            script=DEMO_MATCH_SCRIPT,
+        )
+        simulator = MatchSimulator(
+            session_factory=session_factory,
+            hub=hub,
+            match_id=DEMO_MATCH_ID,
+            interval_seconds=cfg.sim_interval_seconds,
+            commentary_worker=commentary_worker,
+            script=DEMO_MATCH_SCRIPT,
+        )
+
+        app.state.settings = cfg
+        app.state.engine = engine
+        app.state.session_factory = session_factory
+        app.state.hub = hub
+        app.state.simulator = simulator
+        app.state.llm = llm
+        app.state.commentary_worker = commentary_worker
+        app.state.chat_rate_limiter = SlidingWindowRateLimiter(max_requests=5, window_seconds=10.0)
+        app.state.ask_rate_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=60.0)
+
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        await seed_admin(session_factory, cfg)
+        await simulator.initialize()
+        commentary_worker.start()
+        if cfg.enable_simulator:
+            simulator.start()
+
+        try:
+            yield
+        finally:
+            await simulator.stop()
+            await commentary_worker.stop()
+            await hub.close_all()
+            await engine.dispose()
+
+    app = FastAPI(title="Krikbuzz Live", lifespan=lifespan)
+    app.state.settings = cfg
+
+    app.include_router(health_routes.router)
+    app.include_router(auth_routes.router)
+    app.include_router(matches_routes.router)
+    app.include_router(predictions_routes.router)
+    app.include_router(chat_routes.router)
+    app.include_router(ask_routes.router)
+    app.include_router(ws_routes.router)
+
+    dist_dir = cfg.frontend_dist_dir.resolve()
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_spa(full_path: str):
+        # Never swallow unknown API or WebSocket routes with index.html.
+        if full_path == "api" or full_path.startswith("api/") or full_path == "ws":
+            raise HTTPException(status_code=404, detail="Not found")
+
+        index_file = dist_dir / "index.html"
+        if not index_file.is_file():
+            raise HTTPException(status_code=404, detail="Frontend build not found")
+
+        if full_path:
+            candidate = (dist_dir / full_path).resolve()
+            if _is_within_dir(candidate, dist_dir) and candidate.is_file():
+                return FileResponse(candidate)
+
+        return FileResponse(index_file)
+
+    return app
+
+
+def _is_within_dir(path: Path, parent: Path) -> bool:
+    try:
+        path.relative_to(parent)
+        return True
+    except ValueError:
+        return False
+
+
+app = create_app()

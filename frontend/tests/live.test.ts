@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  calcBackoffMs,
+  formatOverBall,
+  getBallBadge,
+  getShortBallTone,
+  mergeBall,
+  parseBallMessage,
+} from "../src/lib/live.ts";
+import type { BallMessage } from "../src/lib/types.ts";
+
+function makeBall(seq: number, overrides: Partial<BallMessage> = {}): BallMessage {
+  return {
+    type: "ball",
+    seq,
+    matchId: "demo",
+    cycle: 1,
+    innings: 1,
+    over: 1,
+    ballInOver: 1,
+    striker: "A1",
+    nonStriker: "A2",
+    bowler: "B1",
+    runsBat: 0,
+    extraType: null,
+    extraRuns: 0,
+    wicketType: null,
+    playerOut: null,
+    legal: true,
+    label: "0",
+    createdAt: null,
+    ...overrides,
+  };
+}
+
+test("calcBackoffMs grows exponentially, caps, and applies jitter", () => {
+  assert.equal(calcBackoffMs(0, 500, 15000, () => 0), 500);
+  assert.equal(calcBackoffMs(1, 500, 15000, () => 0), 1000);
+  assert.equal(calcBackoffMs(2, 500, 15000, () => 0), 2000);
+  assert.equal(calcBackoffMs(10, 500, 15000, () => 0), 15000);
+  // With max jitter (randomFn = 1), adds 30%.
+  assert.equal(calcBackoffMs(1, 500, 15000, () => 1), 1300);
+});
+
+test("parseBallMessage rejects non-ball, commentary, and invalid seq messages", () => {
+  assert.equal(parseBallMessage(null), null);
+  assert.equal(parseBallMessage({ type: "commentary", ballSeq: 5, text: "Shot!" }), null);
+  assert.equal(parseBallMessage({ type: "ball", seq: 0 }), null);
+  assert.equal(parseBallMessage({ type: "ball", seq: -2 }), null);
+  assert.equal(parseBallMessage({ type: "ball", seq: "5" }), null);
+  assert.equal(parseBallMessage(makeBall(7))?.seq, 7);
+});
+
+test("mergeBall suppresses duplicates, preserves ordering, and caps retained feed size", () => {
+  let state = mergeBall([], makeBall(1));
+  state = mergeBall(state.balls, makeBall(3));
+  // Duplicate seq 3 is ignored.
+  const dup = mergeBall(state.balls, makeBall(3));
+  assert.equal(dup.added, false);
+  assert.deepEqual(dup.balls.map((b) => b.seq), [1, 3]);
+
+  // Out-of-order seq 2 is inserted in ascending order.
+  const ooo = mergeBall(dup.balls, makeBall(2));
+  assert.equal(ooo.added, true);
+  assert.deepEqual(ooo.balls.map((b) => b.seq), [1, 2, 3]);
+  assert.equal(ooo.lastSeq, 3);
+
+  // Max item cap keeps newest deliveries.
+  const capped = mergeBall(ooo.balls, makeBall(4), 2);
+  assert.deepEqual(capped.balls.map((b) => b.seq), [3, 4]);
+});
+
+test("getBallBadge always returns explicit text labels for wickets, boundaries, and extras", () => {
+  assert.deepEqual(getBallBadge(makeBall(1, { runsBat: 4 })), {
+    short: "4",
+    textLabel: "FOUR",
+    tone: "boundary",
+  });
+  assert.deepEqual(getBallBadge(makeBall(2, { runsBat: 6 })), {
+    short: "6",
+    textLabel: "SIX",
+    tone: "boundary",
+  });
+  assert.deepEqual(
+    getBallBadge(makeBall(3, { wicketType: "run_out", playerOut: "A1" })),
+    {
+      short: "W",
+      textLabel: "WICKET (run out)",
+      tone: "wicket",
+    }
+  );
+  assert.deepEqual(
+    getBallBadge(makeBall(4, { extraType: "wide", extraRuns: 1, legal: false })),
+    {
+      short: "Wd",
+      textLabel: "WIDE",
+      tone: "extra",
+    }
+  );
+  assert.deepEqual(
+    getBallBadge(makeBall(5, { extraType: "noball", extraRuns: 1, runsBat: 4, legal: false })),
+    {
+      short: "Nb+4",
+      textLabel: "NO BALL + 4",
+      tone: "boundary",
+    }
+  );
+  assert.equal(getShortBallTone("W"), "wicket");
+  assert.equal(getShortBallTone("6"), "boundary");
+  assert.equal(getShortBallTone("Wd"), "extra");
+  assert.equal(formatOverBall(makeBall(6, { over: 2, ballInOver: 4 })), "1.4");
+});

@@ -1,0 +1,494 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import AskTab from "./components/AskTab";
+import AuthModal from "./components/AuthModal";
+import ChatTab from "./components/ChatTab";
+import FeedTab from "./components/FeedTab";
+import PredictTab from "./components/PredictTab";
+import Scoreboard from "./components/Scoreboard";
+import TableTab from "./components/TableTab";
+import {
+  fetchBalls,
+  fetchChat,
+  fetchCommentary,
+  fetchLeaderboard,
+  fetchMatches,
+  fetchMe,
+} from "./lib/api";
+import { buildWsUrl, calcBackoffMs, mergeBall, parseBallMessage } from "./lib/live";
+import type {
+  AuthResponse,
+  BallMessage,
+  ChatMessage,
+  CommentaryItem,
+  ConnectionStatus,
+  LeaderboardEntry,
+  MatchScorecard,
+  PredictionWindow,
+  TabId,
+  User,
+} from "./lib/types";
+
+const MATCH_ID = "demo";
+const TOKEN_KEY = "krikbuzz_token";
+
+const TABS: { id: TabId; label: string }[] = [
+  { id: "feed", label: "Feed" },
+  { id: "predict", label: "Predict" },
+  { id: "chat", label: "Chat" },
+  { id: "ask", label: "Ask" },
+  { id: "table", label: "Table" },
+];
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<TabId>("feed");
+  const [scorecard, setScorecard] = useState<MatchScorecard | null>(null);
+  const [balls, setBalls] = useState<BallMessage[]>([]);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [openWindow, setOpenWindow] = useState<PredictionWindow | null>(null);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [commentaryBySeq, setCommentaryBySeq] = useState<Record<number, CommentaryItem>>({});
+
+  const [matchLoading, setMatchLoading] = useState(true);
+  const [matchError, setMatchError] = useState<string | null>(null);
+  const [ballsLoading, setBallsLoading] = useState(true);
+  const [ballsError, setBallsError] = useState<string | null>(null);
+  const [lbLoading, setLbLoading] = useState(true);
+  const [lbError, setLbError] = useState<string | null>(null);
+  const [chatLoading, setChatLoading] = useState(true);
+  const [chatError, setChatError] = useState<string | null>(null);
+
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>(
+    typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "reconnecting"
+  );
+
+  const [token, setToken] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem(TOKEN_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [user, setUser] = useState<User | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+
+  const lastSeqRef = useRef<number>(0);
+  const lastOverKeyRef = useRef<string>("");
+  const wsRef = useRef<WebSocket | null>(null);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const attemptRef = useRef<number>(0);
+  const unmountedRef = useRef<boolean>(false);
+
+  const loadMatch = useCallback(async () => {
+    try {
+      const matches = await fetchMatches();
+      const match = matches.find((m) => m.id === MATCH_ID) ?? matches[0];
+      if (!match) {
+        setMatchError("Demo match is not available yet.");
+        return;
+      }
+      setScorecard(match.scorecard);
+      setMatchError(null);
+      if (match.lastSeq > lastSeqRef.current) {
+        lastSeqRef.current = match.lastSeq;
+      }
+    } catch (err) {
+      setMatchError(err instanceof Error ? err.message : "Failed to load scoreboard.");
+    } finally {
+      setMatchLoading(false);
+    }
+  }, []);
+
+  const loadLeaderboard = useCallback(async () => {
+    try {
+      const data = await fetchLeaderboard(MATCH_ID);
+      setLeaderboard(data.leaderboard);
+      setOpenWindow(data.openWindow);
+      setLbError(null);
+    } catch (err) {
+      setLbError(err instanceof Error ? err.message : "Failed to load leaderboard.");
+    } finally {
+      setLbLoading(false);
+    }
+  }, []);
+
+  const appendChatMessage = useCallback((msg: ChatMessage) => {
+    setChatMessages((prev) => {
+      if (prev.some((existing) => existing.id === msg.id)) return prev;
+      return [...prev, msg].slice(-100);
+    });
+  }, []);
+
+  const loadChat = useCallback(async () => {
+    try {
+      const history = await fetchChat(MATCH_ID, 50);
+      setChatMessages(history);
+      setChatError(null);
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : "Failed to load chat.");
+    } finally {
+      setChatLoading(false);
+    }
+  }, []);
+
+  const loadCommentary = useCallback(async () => {
+    try {
+      const items = await fetchCommentary(MATCH_ID, 180);
+      setCommentaryBySeq((prev) => {
+        const next = { ...prev };
+        for (const item of items) {
+          next[item.ballSeq] = item;
+        }
+        return next;
+      });
+    } catch {
+      // Commentary is non-critical; live feed keeps working if this fails.
+    }
+  }, []);
+
+  const loadInitialBalls = useCallback(async () => {
+    setBallsLoading(true);
+    try {
+      const initial = await fetchBalls(MATCH_ID, 0);
+      setBalls((prev) => {
+        let current = prev;
+        for (const ball of initial) {
+          current = mergeBall(current, ball).balls;
+        }
+        if (current.length > 0) {
+          const tail = current[current.length - 1];
+          lastSeqRef.current = Math.max(lastSeqRef.current, tail.seq);
+          lastOverKeyRef.current = `${tail.cycle}-${tail.innings}-${tail.over}`;
+        }
+        return current;
+      });
+      setBallsError(null);
+    } catch (err) {
+      setBallsError(err instanceof Error ? err.message : "Failed to load ball feed.");
+    } finally {
+      setBallsLoading(false);
+    }
+  }, []);
+
+  // Restore saved Bearer token on mount.
+  useEffect(() => {
+    if (!token) {
+      setUser(null);
+      return;
+    }
+    let active = true;
+    fetchMe(token)
+      .then((me) => {
+        if (active) setUser(me);
+      })
+      .catch(() => {
+        if (!active) return;
+        setToken(null);
+        setUser(null);
+        try {
+          window.localStorage.removeItem(TOKEN_KEY);
+        } catch {
+          // Ignore storage errors in private browsing.
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [token]);
+
+  // Initial REST hydration + WebSocket connection with exponential backoff and jitter.
+  useEffect(() => {
+    unmountedRef.current = false;
+
+    const clearTimer = () => {
+      if (reconnectTimerRef.current !== null) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+    };
+
+    const connectWs = () => {
+      clearTimer();
+      if (unmountedRef.current) return;
+      if (!navigator.onLine) {
+        setConnectionStatus("offline");
+        return;
+      }
+
+      const url = buildWsUrl(MATCH_ID, lastSeqRef.current);
+      const ws = new WebSocket(url);
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        if (unmountedRef.current) return;
+        attemptRef.current = 0;
+        setConnectionStatus("live");
+      };
+
+      ws.onmessage = (event) => {
+        if (unmountedRef.current) return;
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(event.data);
+        } catch {
+          return;
+        }
+        if (parsed && typeof parsed === "object" && (parsed as { type?: unknown }).type === "commentary") {
+          const item = parsed as CommentaryItem;
+          if (typeof item.ballSeq === "number" && typeof item.text === "string") {
+            setCommentaryBySeq((prev) => ({ ...prev, [item.ballSeq]: item }));
+          }
+          return;
+        }
+        if (parsed && typeof parsed === "object" && (parsed as { type?: unknown }).type === "chat") {
+          const msg = parsed as ChatMessage;
+          if (typeof msg.id === "number" && typeof msg.text === "string") {
+            appendChatMessage(msg);
+          }
+          return;
+        }
+        const ball = parseBallMessage(parsed);
+        if (!ball) return;
+
+        let wasAdded = false;
+        setBalls((prev) => {
+          const merged = mergeBall(prev, ball);
+          wasAdded = merged.added;
+          if (merged.lastSeq > lastSeqRef.current) {
+            lastSeqRef.current = merged.lastSeq;
+          }
+          return merged.balls;
+        });
+
+        if (wasAdded) {
+          setBallsError(null);
+          const overKey = `${ball.cycle}-${ball.innings}-${ball.over}`;
+          const overChanged = overKey !== lastOverKeyRef.current;
+          lastOverKeyRef.current = overKey;
+          void loadMatch();
+          if (overChanged || ball.wicketType) {
+            void loadLeaderboard();
+          }
+        }
+      };
+
+      ws.onerror = () => {
+        ws.close();
+      };
+
+      ws.onclose = () => {
+        if (unmountedRef.current) return;
+        if (!navigator.onLine) {
+          setConnectionStatus("offline");
+          return;
+        }
+        setConnectionStatus("reconnecting");
+        const delay = calcBackoffMs(attemptRef.current++);
+        reconnectTimerRef.current = window.setTimeout(connectWs, delay);
+      };
+    };
+
+    const onOnline = () => {
+      attemptRef.current = 0;
+      setConnectionStatus("reconnecting");
+      void loadMatch();
+      void loadLeaderboard();
+      connectWs();
+    };
+
+    const onOffline = () => {
+      clearTimer();
+      wsRef.current?.close();
+      setConnectionStatus("offline");
+    };
+
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+
+    void Promise.all([
+      loadMatch(),
+      loadInitialBalls(),
+      loadLeaderboard(),
+      loadChat(),
+      loadCommentary(),
+    ]).then(() => {
+      connectWs();
+    });
+
+    return () => {
+      unmountedRef.current = true;
+      clearTimer();
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      wsRef.current?.close();
+      wsRef.current = null;
+    };
+  }, [appendChatMessage, loadChat, loadCommentary, loadInitialBalls, loadLeaderboard, loadMatch]);
+
+  function handleAuthenticated(auth: AuthResponse) {
+    setToken(auth.token);
+    setUser(auth.user);
+    try {
+      window.localStorage.setItem(TOKEN_KEY, auth.token);
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+
+  function handleLogout() {
+    setToken(null);
+    setUser(null);
+    try {
+      window.localStorage.removeItem(TOKEN_KEY);
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+
+  return (
+    <div className="app-shell">
+      <header className="top-bar">
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">
+            KL
+          </span>
+          <span className="brand-name">Krikbuzz Live</span>
+        </div>
+
+        {user ? (
+          <div className="user-controls">
+            <span className="user-name">{user.name}</span>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={handleLogout}>
+              Sign out
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => setAuthModalOpen(true)}
+          >
+            Sign in
+          </button>
+        )}
+      </header>
+
+      <div className="sticky-head">
+        <Scoreboard
+          scorecard={scorecard}
+          loading={matchLoading}
+          error={matchError}
+          connectionStatus={connectionStatus}
+          onRetry={() => {
+            setMatchLoading(true);
+            void loadMatch();
+          }}
+        />
+
+        <nav className="tab-bar" role="tablist" aria-label="Match views">
+          {TABS.map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                id={`tab-${tab.id}`}
+                aria-selected={isActive}
+                aria-controls={`panel-${tab.id}`}
+                className={`tab-btn ${isActive ? "tab-btn-active" : ""}`}
+                onClick={() => setActiveTab(tab.id)}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      <main className="main-content">
+        {activeTab === "feed" && (
+          <div id="panel-feed" role="tabpanel" aria-labelledby="tab-feed">
+            <FeedTab
+              balls={balls}
+              commentaryBySeq={commentaryBySeq}
+              loading={ballsLoading}
+              error={ballsError}
+              onRetry={() => {
+                void loadInitialBalls();
+                void loadMatch();
+                void loadCommentary();
+              }}
+            />
+          </div>
+        )}
+
+        {activeTab === "predict" && (
+          <div id="panel-predict" role="tabpanel" aria-labelledby="tab-predict">
+            <PredictTab
+              matchId={MATCH_ID}
+              user={user}
+              token={token}
+              openWindow={openWindow}
+              loading={lbLoading}
+              error={lbError}
+              onRetry={() => {
+                setLbLoading(true);
+                void loadLeaderboard();
+              }}
+              onRequestAuth={() => setAuthModalOpen(true)}
+              onPredicted={() => {
+                void loadLeaderboard();
+              }}
+            />
+          </div>
+        )}
+
+        {activeTab === "chat" && (
+          <div id="panel-chat" role="tabpanel" aria-labelledby="tab-chat">
+            <ChatTab
+              matchId={MATCH_ID}
+              messages={chatMessages}
+              loading={chatLoading}
+              error={chatError}
+              user={user}
+              token={token}
+              onRetry={() => {
+                setChatLoading(true);
+                void loadChat();
+              }}
+              onRequestAuth={() => setAuthModalOpen(true)}
+              onMessageSent={appendChatMessage}
+            />
+          </div>
+        )}
+
+        {activeTab === "ask" && (
+          <div id="panel-ask" role="tabpanel" aria-labelledby="tab-ask">
+            <AskTab matchId={MATCH_ID} token={token} />
+          </div>
+        )}
+
+        {activeTab === "table" && (
+          <div id="panel-table" role="tabpanel" aria-labelledby="tab-table">
+            <TableTab
+              entries={leaderboard}
+              loading={lbLoading}
+              error={lbError}
+              currentUserId={user?.id ?? null}
+              onRetry={() => {
+                setLbLoading(true);
+                void loadLeaderboard();
+              }}
+            />
+          </div>
+        )}
+      </main>
+
+      <AuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthenticated={handleAuthenticated}
+      />
+    </div>
+  );
+}

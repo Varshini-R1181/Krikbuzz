@@ -1,0 +1,19 @@
+# Krikbuzz Live
+
+A real-time mobile-first cricket match centre with sequenced replay, over-by-over predictions, fan chat, and grounded AI.
+
+## Feature Status
+- [x] Phase 1: Skeleton, DB schema, auth & roles, health, Dockerfile, SPA serving (tested locally)
+- [x] Phase 2: Pure scorecard, looping T20 simulator, balls replay, WebSocket hub, 50-client load test (tested locally)
+- [x] Phase 3: Over-run predictions, server-side locking, idempotent scoring, leaderboard (tested locally)
+- [x] Phase 4: Mobile UI (sticky scoreboard, feed, predict, leaderboard, login, backoff WS client) (tested locally)
+- [x] Phase 5: Fan chat with rate limit (5/10s), EN/Hinglish blocklist + LLM moderation, and Chat UI (tested locally)
+- [x] Phase 6: Background AI commentary (cache, daily cap, template fallback) and grounded Ask the match (tested locally)
+
+## AI Usage Log
+| Phase | Tool | Task | What I checked or changed |
+|---|---|---|---|
+| Phase 3 | Antigravity | Built predictions window, DB unique lock, idempotent over scoring, leaderboard endpoint, and Phase 3 edge-case tests | Checked between-over window (1.6 -> 2.1), wide-at-start lock, bucket boundaries (5/6/10/11), concurrent duplicate 201/409, all-out partial-over scoring, and loop restart cycle 2 rollover via pytest |
+| Phase 4 | Antigravity | Built 360px mobile UI (sticky scoreboard, Feed, Predict, Table, Auth modal), dark-navy theme with 44px targets, and WS client with exponential backoff, jitter, and seq deduplication | Verified backoff/jitter, duplicate/out-of-order seq suppression, non-ball ignore, text labels for wickets/boundaries/extras via Node tests, plus TypeScript build and Vite bundle |
+| Phase 5 | Antigravity | Built LLM adapter (Gemini/Groq), atomic sliding-window rate limiter (5/10s), EN/Hinglish + 2s LLM moderation, chat REST/WS broadcast, and ChatTab UI | Tested sequential & parallel 429 burst, empty/long/XSS/abuse 422, LLM block/timeout/error fallback, and chat WS messages without seq via pytest |
+| Phase 6 | Antigravity | Built background commentary worker (signature cache, daily cap, number check, template fallback), intent-only Ask engine with evidence seqs, AskTab UI, and live commentary in FeedTab | Tested non-blocking slow LLM, cache/cap/hallucinated-number fallback, all 8 Ask intents, refusal tests (unknown player, weather, who will win, prompt injection), Ask 429/422, and WS commentary without seq |
