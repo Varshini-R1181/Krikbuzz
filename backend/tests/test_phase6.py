@@ -268,3 +268,57 @@ def test_commentary_ws_broadcast_and_rest_endpoint(test_settings: Settings):
         assert rest.status_code == 200
         assert len(rest.json()["commentary"]) == 1
         assert rest.json()["commentary"][0]["ballSeq"] == 1
+
+
+async def test_ask_limiter_ignores_unverified_auth_and_uses_verified_user_or_proxy_ip(app, client):
+    await _seed_match_for_ask(app)
+
+    # 1. Spoofing different invalid Authorization headers must NOT bypass the IP rate limit.
+    for i in range(10):
+        ok = await client.post(
+            "/api/matches/demo/ask",
+            json={"question": "score?"},
+            headers={"Authorization": f"Bearer fake-token-{i}"},
+        )
+        assert ok.status_code == 200
+    blocked = await client.post(
+        "/api/matches/demo/ask",
+        json={"question": "score?"},
+        headers={"Authorization": "Bearer fake-token-999"},
+    )
+    assert blocked.status_code == 429
+
+    # 2. A valid verified user JWT gets its own independent bucket.
+    signup = await client.post(
+        "/api/auth/signup",
+        json={"email": "verified@example.com", "password": "password123", "name": "Verified"},
+    )
+    token = signup.json()["token"]
+    verified_ok = await client.post(
+        "/api/matches/demo/ask",
+        json={"question": "score?"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert verified_ok.status_code == 200
+
+    # 3. Behind Render proxy: rightmost X-Forwarded-For IP is authoritative (spoofed prefix ignored).
+    for i in range(10):
+        ok = await client.post(
+            "/api/matches/demo/ask",
+            json={"question": "score?"},
+            headers={"X-Forwarded-For": f"10.0.0.{i}, 203.0.113.5"},
+        )
+        assert ok.status_code == 200
+    proxy_blocked = await client.post(
+        "/api/matches/demo/ask",
+        json={"question": "score?"},
+        headers={"X-Forwarded-For": "10.0.0.99, 203.0.113.5"},
+    )
+    assert proxy_blocked.status_code == 429
+
+    other_ip_ok = await client.post(
+        "/api/matches/demo/ask",
+        json={"question": "score?"},
+        headers={"X-Forwarded-For": "198.51.100.7"},
+    )
+    assert other_ip_ok.status_code == 200

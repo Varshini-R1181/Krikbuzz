@@ -1,11 +1,13 @@
+import jwt
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import BaseModel, field_validator
 from sqlalchemy import func, select
 
 from app.ask import ask_the_match
+from app.auth import decode_access_token
 from app.commentary import get_recent_commentary
 from app.cricket import TEAMS_BY_MATCH
-from app.models import Ball
+from app.models import Ball, User
 
 router = APIRouter(prefix="/api/matches", tags=["ai"])
 
@@ -34,13 +36,40 @@ def _ensure_match_exists(match_id: str) -> None:
         )
 
 
-def _client_rate_key(request: Request, match_id: str) -> str:
-    # Guests can ask (SPEC section 8), so rate-limit by auth header hash or client IP.
-    auth = request.headers.get("authorization", "")
-    if auth:
-        return f"ask:{match_id}:auth:{hash(auth)}"
-    client_ip = request.client.host if request.client else "unknown"
-    return f"ask:{match_id}:ip:{client_ip}"
+def _read_client_ip(request: Request) -> str:
+    """Read client IP behind Render's reverse proxy (rightmost X-Forwarded-For entry)."""
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        parts = [part.strip() for part in forwarded.split(",") if part.strip()]
+        if parts:
+            return parts[-1]
+    return request.client.host if request.client else "unknown"
+
+
+async def _verified_user_id(request: Request) -> int | None:
+    """Return verified user id from a valid Bearer JWT, else None (ignore unverified headers)."""
+    auth = request.headers.get("authorization", "").strip()
+    if not auth:
+        return None
+    scheme, _, token = auth.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        return None
+    try:
+        payload = decode_access_token(token.strip(), request.app.state.settings)
+        user_id = int(payload["sub"])
+    except (jwt.PyJWTError, KeyError, TypeError, ValueError):
+        return None
+
+    async with request.app.state.session_factory() as session:
+        user = await session.get(User, user_id)
+        return user.id if user is not None else None
+
+
+async def _client_rate_key(request: Request, match_id: str) -> str:
+    user_id = await _verified_user_id(request)
+    if user_id is not None:
+        return f"ask:{match_id}:user:{user_id}"
+    return f"ask:{match_id}:ip:{_read_client_ip(request)}"
 
 
 @router.post("/{match_id}/ask")
@@ -48,7 +77,8 @@ async def ask_match(match_id: str, body: AskRequest, request: Request) -> dict:
     _ensure_match_exists(match_id)
 
     limiter = request.app.state.ask_rate_limiter
-    if not limiter.allow(_client_rate_key(request, match_id)):
+    rate_key = await _client_rate_key(request, match_id)
+    if not limiter.allow(rate_key):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Rate limit exceeded: please wait before asking another question.",
