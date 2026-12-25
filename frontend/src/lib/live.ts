@@ -1,4 +1,4 @@
-import type { BallMessage } from "./types";
+import type { BallMessage, MatchScorecard } from "./types";
 
 const MAX_FEED_BALLS = 180;
 
@@ -147,4 +147,31 @@ export function getShortBallTone(label: string): BallBadge["tone"] {
 export function formatOverBall(ball: BallMessage): string {
   // Display cricket over.ball notation using 0-based over prefix (over 1, ball 3 -> "0.3").
   return `${Math.max(0, ball.over - 1)}.${ball.ballInOver}`;
+}
+
+/**
+ * Advance the reconnect cursor ONLY from balls actually received by the client.
+ * Never advance from score summaries or match metadata.
+ */
+export function advanceCursorFromBalls(cursor: number, balls: BallMessage[]): number {
+  let next = cursor;
+  for (const ball of balls) {
+    if (ball.seq > next) {
+      next = ball.seq;
+    }
+  }
+  return next;
+}
+
+/**
+ * Keep the newer scorecard when concurrent score fetches resolve out of order.
+ */
+export function pickNewerScorecard(
+  current: MatchScorecard | null,
+  incoming: MatchScorecard
+): MatchScorecard {
+  if (!current) return incoming;
+  if (incoming.cycle > current.cycle) return incoming;
+  if (incoming.cycle === current.cycle && incoming.lastSeq >= current.lastSeq) return incoming;
+  return current;
 }

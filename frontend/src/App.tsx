@@ -14,7 +14,14 @@ import {
   fetchMatches,
   fetchMe,
 } from "./lib/api";
-import { buildWsUrl, calcBackoffMs, mergeBall, parseBallMessage } from "./lib/live";
+import {
+  advanceCursorFromBalls,
+  buildWsUrl,
+  calcBackoffMs,
+  mergeBall,
+  parseBallMessage,
+  pickNewerScorecard,
+} from "./lib/live";
 import type {
   AuthResponse,
   BallMessage,
@@ -86,11 +93,9 @@ export default function App() {
         setMatchError("Demo match is not available yet.");
         return;
       }
-      setScorecard(match.scorecard);
+      // Never advance lastSeqRef from score summary; only received balls advance the cursor.
+      setScorecard((prev) => pickNewerScorecard(prev, match.scorecard));
       setMatchError(null);
-      if (match.lastSeq > lastSeqRef.current) {
-        lastSeqRef.current = match.lastSeq;
-      }
     } catch (err) {
       setMatchError(err instanceof Error ? err.message : "Failed to load scoreboard.");
     } finally {
@@ -149,15 +154,16 @@ export default function App() {
     setBallsLoading(true);
     try {
       const initial = await fetchBalls(MATCH_ID, 0);
+      // Advance cursor synchronously from received balls before WS connects.
+      lastSeqRef.current = advanceCursorFromBalls(lastSeqRef.current, initial);
+      if (initial.length > 0) {
+        const tail = initial[initial.length - 1];
+        lastOverKeyRef.current = `${tail.cycle}-${tail.innings}-${tail.over}`;
+      }
       setBalls((prev) => {
         let current = prev;
         for (const ball of initial) {
           current = mergeBall(current, ball).balls;
-        }
-        if (current.length > 0) {
-          const tail = current[current.length - 1];
-          lastSeqRef.current = Math.max(lastSeqRef.current, tail.seq);
-          lastOverKeyRef.current = `${tail.cycle}-${tail.innings}-${tail.over}`;
         }
         return current;
       });
@@ -249,17 +255,13 @@ export default function App() {
         const ball = parseBallMessage(parsed);
         if (!ball) return;
 
-        let wasAdded = false;
-        setBalls((prev) => {
-          const merged = mergeBall(prev, ball);
-          wasAdded = merged.added;
-          if (merged.lastSeq > lastSeqRef.current) {
-            lastSeqRef.current = merged.lastSeq;
-          }
-          return merged.balls;
-        });
+        // Advance cursor synchronously from received ball (safe under React concurrent mode).
+        const wasNewSeq = ball.seq > lastSeqRef.current;
+        lastSeqRef.current = advanceCursorFromBalls(lastSeqRef.current, [ball]);
 
-        if (wasAdded) {
+        setBalls((prev) => mergeBall(prev, ball).balls);
+
+        if (wasNewSeq) {
           setBallsError(null);
           const overKey = `${ball.cycle}-${ball.innings}-${ball.over}`;
           const overChanged = overKey !== lastOverKeyRef.current;

@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  advanceCursorFromBalls,
   calcBackoffMs,
   formatOverBall,
   getBallBadge,
   getShortBallTone,
   mergeBall,
   parseBallMessage,
+  pickNewerScorecard,
 } from "../src/lib/live.ts";
-import type { BallMessage } from "../src/lib/types.ts";
+import type { BallMessage, MatchScorecard } from "../src/lib/types.ts";
 
 function makeBall(seq: number, overrides: Partial<BallMessage> = {}): BallMessage {
   return {
@@ -110,4 +112,17 @@ test("getBallBadge always returns explicit text labels for wickets, boundaries, 
   assert.equal(getShortBallTone("6"), "boundary");
   assert.equal(getShortBallTone("Wd"), "extra");
   assert.equal(formatOverBall(makeBall(6, { over: 2, ballInOver: 4 })), "1.4");
+});
+
+test("cursor advances only from balls received and ignores stale score summaries", () => {
+  // Score summary arriving ahead of balls must NOT advance cursor.
+  assert.equal(advanceCursorFromBalls(0, []), 0);
+  assert.equal(advanceCursorFromBalls(5, [makeBall(3), makeBall(4)]), 5);
+  assert.equal(advanceCursorFromBalls(5, [makeBall(6), makeBall(8)]), 8);
+
+  const older = { lastSeq: 10, runs: 40, wickets: 1 } as MatchScorecard;
+  const newer = { lastSeq: 12, runs: 46, wickets: 1 } as MatchScorecard;
+  assert.equal(pickNewerScorecard(null, older), older);
+  assert.equal(pickNewerScorecard(newer, older), newer);
+  assert.equal(pickNewerScorecard(older, newer), newer);
 });
