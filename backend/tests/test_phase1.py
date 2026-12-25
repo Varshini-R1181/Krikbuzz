@@ -24,6 +24,13 @@ async def test_health_does_not_touch_database(app, client):
     assert res.json() == {"status": "ok"}
 
 
+async def test_health_head_does_not_touch_database(app, client):
+    app.state.session_factory = None
+    res = await client.head("/api/health")
+    assert res.status_code == 200
+    assert res.content == b""
+
+
 async def test_signup_and_login_happy_path(client):
     res = await signup_user(client, email="  Virat@Example.COM ", name="  Virat  ")
     assert res.status_code == 201
