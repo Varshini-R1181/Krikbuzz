@@ -405,6 +405,35 @@ async def test_ws_hub_reconnect_during_live_burst_no_gap_no_dup():
     await hub.unregister(client)
 
 
+async def test_ws_hub_live_broadcast_skips_ball_already_replayed_after_commit():
+    """Regression test: replay finishes between DB commit and hub.broadcast()."""
+    hub = WebSocketHub(max_queue_size=50, send_timeout_seconds=1.0)
+    ws = FakeWebSocket()
+
+    # Client reconnects with since=211; DB commit of seq=212 already happened,
+    # so replay delivers 212 and finishes BEFORE hub.broadcast(212) fires.
+    client = hub.register("demo", ws, since=211)
+    assert await hub.enqueue_replay(client, {"type": "ball", "seq": 212})
+    hub.finish_replay(client)
+    assert client.buffering is False
+    assert client.last_sent_seq == 212
+
+    # Delayed live broadcast of seq=212 arrives now -> MUST be skipped!
+    hub.broadcast("demo", {"type": "ball", "seq": 212, "sentAt": int(time.time() * 1000)})
+    # Subsequent ball 213 and non-ball commentary/chat MUST still be delivered.
+    hub.broadcast("demo", {"type": "commentary", "ballSeq": 212, "text": "Shot!"})
+    hub.broadcast("demo", {"type": "chat", "id": 1, "text": "Nice!"})
+    hub.broadcast("demo", {"type": "ball", "seq": 213, "sentAt": int(time.time() * 1000)})
+
+    await asyncio.sleep(0.05)
+    ball_seqs = [m["seq"] for m in ws.sent if m.get("type") == "ball"]
+    assert ball_seqs == [212, 213]
+    assert sum(1 for m in ws.sent if m.get("type") == "commentary") == 1
+    assert sum(1 for m in ws.sent if m.get("type") == "chat") == 1
+
+    await hub.unregister(client)
+
+
 async def test_ws_hub_50_clients_with_one_stalled():
     hub = WebSocketHub(max_queue_size=4, send_timeout_seconds=0.15)
     healthy_sockets = [FakeWebSocket() for _ in range(49)]

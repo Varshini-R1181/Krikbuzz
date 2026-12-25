@@ -8,6 +8,7 @@ import logging
 import random
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import delete, func, select
@@ -353,14 +354,16 @@ class MatchSimulator:
                     ball_index = len(cycle_balls)
 
                 next_seq = self._last_seq + 1
+                created_at = datetime.now(timezone.utc)
                 ball = Ball(
                     seq=next_seq,
                     match_id=self.match_id,
+                    created_at=created_at,
                     **delivery,
                 )
                 session.add(ball)
 
-                # Keep only the last 3 cycles so storage stays bounded (SPEC section 3).
+                # Keep only the last 12 cycles so storage stays bounded (SPEC section 3).
                 if delivery["cycle"] > RETAINED_CYCLES:
                     cutoff_cycle = delivery["cycle"] - RETAINED_CYCLES
                     await session.execute(
@@ -377,8 +380,7 @@ class MatchSimulator:
                 await score_completed_overs(session, self.match_id, delivery["cycle"])
 
                 await session.commit()
-                await session.refresh(ball)
-                self._last_seq = int(ball.seq)
+                self._last_seq = next_seq
 
             sent_at_ms = int(time.time() * 1000)
             payload = serialize_ball(ball, sent_at_ms=sent_at_ms)

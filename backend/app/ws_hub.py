@@ -114,10 +114,16 @@ class WebSocketHub:
                 else:
                     client.replay_buffer.append(message)
             else:
-                if self._try_enqueue_live(client, message) and message.get("type") == "ball":
+                is_ball = message.get("type") == "ball"
+                if is_ball:
                     seq = int(message["seq"])
-                    if seq > client.last_sent_seq:
+                    if seq <= client.last_sent_seq:
+                        continue
+                    if self._try_enqueue_live(client, message):
                         client.last_sent_seq = seq
+                else:
+                    # Never filter commentary, chat, or control messages.
+                    self._try_enqueue_live(client, message)
 
     def _try_enqueue_live(self, client: ClientConnection, message: dict[str, Any]) -> bool:
         try:

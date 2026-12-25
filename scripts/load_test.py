@@ -12,6 +12,7 @@ import json
 import sys
 import time
 from dataclasses import dataclass, field
+from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
@@ -22,7 +23,7 @@ import websockets
 class ClientResult:
     client_id: int
     seqs: list[int] = field(default_factory=list)
-    delays_ms: list[float] = field(default_factory=list)
+    raw_deltas_ms: list[float] = field(default_factory=list)
     error: str | None = None
 
 
@@ -96,6 +97,42 @@ async def fetch_current_last_seq(http_base: str | None, match_id: str) -> int:
     return 0
 
 
+async def estimate_clock_offset_ms(
+    http_base: str | None,
+    attempts: int = 5,
+) -> tuple[float | None, float | None, float | None]:
+    """Estimate (local_clock - server_clock) in ms using HTTP Date header midpoint.
+
+    Returns (offset_ms, uncertainty_ms, best_rtt_ms).
+    HTTP Date has 1-second resolution (truncated down), so centering at +500ms gives
+    uncertainty = 500ms + best_rtt_ms / 2.
+    """
+    if not http_base:
+        return None, None, None
+    best: tuple[float, float, float] | None = None
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            for _ in range(attempts):
+                t0 = time.time() * 1000.0
+                res = await client.get(f"{http_base}/api/health")
+                t1 = time.time() * 1000.0
+                date_hdr = res.headers.get("date")
+                if not date_hdr:
+                    continue
+                server_sec_ms = parsedate_to_datetime(date_hdr).timestamp() * 1000.0
+                rtt_ms = max(0.0, t1 - t0)
+                local_mid_ms = (t0 + t1) / 2.0
+                offset_ms = local_mid_ms - (server_sec_ms + 500.0)
+                uncertainty_ms = 500.0 + rtt_ms / 2.0
+                if best is None or rtt_ms < best[2]:
+                    best = (offset_ms, uncertainty_ms, rtt_ms)
+    except Exception:
+        return None, None, None
+    if best is None:
+        return None, None, None
+    return best
+
+
 async def run_client(
     client_id: int,
     ws_url: str,
@@ -121,7 +158,8 @@ async def run_client(
                     continue
                 result.seqs.append(int(msg["seq"]))
                 if "sentAt" in msg and isinstance(msg["sentAt"], (int, float)):
-                    result.delays_ms.append(max(0.0, now_ms - float(msg["sentAt"])))
+                    # Keep signed delta (do NOT clamp clock skew to 0.0).
+                    result.raw_deltas_ms.append(now_ms - float(msg["sentAt"]))
     except Exception as exc:
         result.error = str(exc)
     return result
@@ -139,6 +177,7 @@ async def main() -> int:
 
     ws_base = to_ws_base(args.url)
     http_base = to_http_base(args.url)
+    offset_ms, uncertainty_ms, best_rtt_ms = await estimate_clock_offset_ms(http_base)
     baseline_seq = await fetch_current_last_seq(http_base, args.match_id)
 
     ws_url = f"{ws_base}/ws?matchId={args.match_id}&since={baseline_seq}"
@@ -157,7 +196,7 @@ async def main() -> int:
     total_dups = 0
     total_ooo = 0
     errors = 0
-    all_delays: list[float] = []
+    raw_deltas: list[float] = []
     min_last_seq = None
 
     for res in results:
@@ -167,14 +206,24 @@ async def main() -> int:
         total_missed += missed
         total_dups += dups
         total_ooo += ooo
-        all_delays.extend(res.delays_ms)
+        raw_deltas.extend(res.raw_deltas_ms)
         if res.seqs:
             last = max(res.seqs)
             min_last_seq = last if min_last_seq is None else min(min_last_seq, last)
 
-    p50 = percentile(all_delays, 50)
-    p95 = percentile(all_delays, 95)
-    pmax = max(all_delays) if all_delays else 0.0
+    delay_measurable = offset_ms is not None and uncertainty_ms is not None and len(raw_deltas) > 0
+    raw_min = min(raw_deltas) if raw_deltas else 0.0
+    raw_p50 = percentile(raw_deltas, 50)
+    raw_p95 = percentile(raw_deltas, 95)
+    raw_max = max(raw_deltas) if raw_deltas else 0.0
+
+    spread_deltas = [d - raw_min for d in raw_deltas]
+    spread_p95 = percentile(spread_deltas, 95)
+    spread_max = max(spread_deltas) if spread_deltas else 0.0
+
+    est_p50 = (raw_p50 - offset_ms) if delay_measurable else 0.0
+    est_p95 = (raw_p95 - offset_ms) if delay_measurable else 0.0
+    est_max = (raw_max - offset_ms) if delay_measurable else 0.0
 
     print("\n=== Fan-out Report ===")
     print(f"Clients:      {args.clients} (errors: {errors})")
@@ -183,7 +232,16 @@ async def main() -> int:
     print(f"Missed seqs:  {total_missed}")
     print(f"Duplicates:   {total_dups}")
     print(f"Out of order: {total_ooo}")
-    print(f"Delay (ms):   p50={p50:.1f}  p95={p95:.1f}  max={pmax:.1f}  samples={len(all_delays)}")
+    if delay_measurable:
+        print(f"Clock offset: {offset_ms:+.1f} ms (+/-{uncertainty_ms:.1f} ms, best RTT={best_rtt_ms:.1f} ms)")
+        print(f"Raw delta ms: min={raw_min:.1f}  p50={raw_p50:.1f}  p95={raw_p95:.1f}  max={raw_max:.1f}  samples={len(raw_deltas)}")
+        print(
+            f"Est delay ms: p50={est_p50:.1f}  p95={est_p95:.1f}  max={est_max:.1f}  "
+            f"(uncertainty +/-{uncertainty_ms:.1f} ms)"
+        )
+        print(f"Spread ms:    p95={spread_p95:.1f}  max={spread_max:.1f}  (relative to fastest delivery)")
+    else:
+        print(f"Delay (ms):   UNMEASURABLE (offset={offset_ms}, samples={len(raw_deltas)})")
 
     # Reconnect test: let `gap_balls` pass while 5 clients are disconnected, then reconnect with since.
     reconnect_since = min_last_seq if min_last_seq is not None else baseline_seq
@@ -216,11 +274,12 @@ async def main() -> int:
     print(f"Out of order: {reconn_ooo}")
 
     failed = (
-        errors > 0
+        not delay_measurable
+        or errors > 0
         or total_missed > 0
         or total_dups > 0
         or total_ooo > 0
-        or pmax > 1000.0
+        or est_max > 1000.0
         or reconn_errors > 0
         or reconn_missed > 0
         or reconn_dups > 0
