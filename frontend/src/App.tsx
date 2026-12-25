@@ -22,6 +22,11 @@ import {
   parseBallMessage,
   pickNewerScorecard,
 } from "./lib/live";
+import {
+  formatOfflineTimestamp,
+  loadOfflineSnapshot,
+  saveOfflineSnapshot,
+} from "./lib/offlineCache";
 import type {
   AuthResponse,
   BallMessage,
@@ -47,17 +52,25 @@ const TABS: { id: TabId; label: string }[] = [
 ];
 
 export default function App() {
+  const [initialSnapshot] = useState(() => loadOfflineSnapshot());
   const [activeTab, setActiveTab] = useState<TabId>("feed");
-  const [scorecard, setScorecard] = useState<MatchScorecard | null>(null);
-  const [balls, setBalls] = useState<BallMessage[]>([]);
+  const [scorecard, setScorecard] = useState<MatchScorecard | null>(
+    () => initialSnapshot?.scorecard ?? null
+  );
+  const [balls, setBalls] = useState<BallMessage[]>(() => initialSnapshot?.balls ?? []);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(
+    () => initialSnapshot?.updatedAt ?? null
+  );
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [openWindow, setOpenWindow] = useState<PredictionWindow | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [commentaryBySeq, setCommentaryBySeq] = useState<Record<number, CommentaryItem>>({});
 
-  const [matchLoading, setMatchLoading] = useState(true);
+  const [matchLoading, setMatchLoading] = useState(() => !initialSnapshot?.scorecard);
   const [matchError, setMatchError] = useState<string | null>(null);
-  const [ballsLoading, setBallsLoading] = useState(true);
+  const [ballsLoading, setBallsLoading] = useState(
+    () => (initialSnapshot?.balls.length ?? 0) === 0
+  );
   const [ballsError, setBallsError] = useState<string | null>(null);
   const [lbLoading, setLbLoading] = useState(true);
   const [lbError, setLbError] = useState<string | null>(null);
@@ -79,12 +92,35 @@ export default function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [resyncNotice, setResyncNotice] = useState<string | null>(null);
 
-  const lastSeqRef = useRef<number>(0);
-  const lastOverKeyRef = useRef<string>("");
+  // Never initialize cursor from cached scorecard summary — only from cached balls actually received.
+  const lastSeqRef = useRef<number>(
+    advanceCursorFromBalls(0, initialSnapshot?.balls ?? [])
+  );
+  const latestScorecardRef = useRef<MatchScorecard | null>(initialSnapshot?.scorecard ?? null);
+  const latestBallsRef = useRef<BallMessage[]>(initialSnapshot?.balls ?? []);
+  const lastOverKeyRef = useRef<string>(
+    initialSnapshot && initialSnapshot.balls.length > 0
+      ? (() => {
+          const tail = initialSnapshot.balls[initialSnapshot.balls.length - 1];
+          return `${tail.cycle}-${tail.innings}-${tail.over}`;
+        })()
+      : ""
+  );
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
   const attemptRef = useRef<number>(0);
   const unmountedRef = useRef<boolean>(false);
+
+  const persistSnapshot = useCallback(
+    (nextScorecard: MatchScorecard | null, nextBalls: BallMessage[]) => {
+      const nowIso = new Date().toISOString();
+      latestScorecardRef.current = nextScorecard;
+      latestBallsRef.current = nextBalls;
+      setLastUpdatedAt(nowIso);
+      saveOfflineSnapshot(nextScorecard, nextBalls, nowIso);
+    },
+    []
+  );
 
   const loadMatch = useCallback(async () => {
     try {
@@ -95,14 +131,16 @@ export default function App() {
         return;
       }
       // Never advance lastSeqRef from score summary; only received balls advance the cursor.
-      setScorecard((prev) => pickNewerScorecard(prev, match.scorecard));
+      const nextScorecard = pickNewerScorecard(latestScorecardRef.current, match.scorecard);
+      setScorecard(nextScorecard);
+      persistSnapshot(nextScorecard, latestBallsRef.current);
       setMatchError(null);
     } catch (err) {
       setMatchError(err instanceof Error ? err.message : "Failed to load scoreboard.");
     } finally {
       setMatchLoading(false);
     }
-  }, []);
+  }, [persistSnapshot]);
 
   const loadLeaderboard = useCallback(async () => {
     try {
@@ -151,40 +189,59 @@ export default function App() {
     }
   }, []);
 
-  const loadInitialBalls = useCallback(async (replaceExisting = false) => {
-    setBallsLoading(true);
-    try {
-      const result = await fetchBallsWindow(MATCH_ID, 0);
-      if (result.truncated) {
-        setResyncNotice(
-          "You were away longer than the 12-cycle history limit. Reloaded the latest match feed."
-        );
+  const loadInitialBalls = useCallback(
+    async (replaceExisting = false) => {
+      if (latestBallsRef.current.length === 0) {
+        setBallsLoading(true);
       }
-      // Advance cursor synchronously from received balls before WS connects.
-      lastSeqRef.current = replaceExisting
-        ? advanceCursorFromBalls(0, result.balls)
-        : advanceCursorFromBalls(lastSeqRef.current, result.balls);
-      if (result.balls.length > 0) {
-        const tail = result.balls[result.balls.length - 1];
-        lastOverKeyRef.current = `${tail.cycle}-${tail.innings}-${tail.over}`;
-      }
-      setBalls((prev) => {
+      try {
+        const since = replaceExisting ? 0 : lastSeqRef.current;
+        const result = await fetchBallsWindow(MATCH_ID, since);
+        if (result.truncated) {
+          setResyncNotice(
+            "You were away longer than the 12-cycle history limit. Reloaded the latest match feed."
+          );
+          const fresh = await fetchBallsWindow(MATCH_ID, 0);
+          const nextBalls = fresh.balls.slice(-180);
+          lastSeqRef.current = advanceCursorFromBalls(0, fresh.balls);
+          if (nextBalls.length > 0) {
+            const tail = nextBalls[nextBalls.length - 1];
+            lastOverKeyRef.current = `${tail.cycle}-${tail.innings}-${tail.over}`;
+          }
+          setBalls(nextBalls);
+          persistSnapshot(latestScorecardRef.current, nextBalls);
+          setBallsError(null);
+          return;
+        }
+        // Advance cursor synchronously from received balls before WS connects.
+        lastSeqRef.current = replaceExisting
+          ? advanceCursorFromBalls(0, result.balls)
+          : advanceCursorFromBalls(lastSeqRef.current, result.balls);
+        if (result.balls.length > 0) {
+          const tail = result.balls[result.balls.length - 1];
+          lastOverKeyRef.current = `${tail.cycle}-${tail.innings}-${tail.over}`;
+        }
+        let nextBalls = latestBallsRef.current;
         if (replaceExisting) {
-          return result.balls.slice(-180);
+          nextBalls = result.balls.slice(-180);
+        } else {
+          for (const ball of result.balls) {
+            nextBalls = mergeBall(nextBalls, ball).balls;
+          }
         }
-        let current = prev;
-        for (const ball of result.balls) {
-          current = mergeBall(current, ball).balls;
+        setBalls(nextBalls);
+        if (replaceExisting || result.balls.length > 0) {
+          persistSnapshot(latestScorecardRef.current, nextBalls);
         }
-        return current;
-      });
-      setBallsError(null);
-    } catch (err) {
-      setBallsError(err instanceof Error ? err.message : "Failed to load ball feed.");
-    } finally {
-      setBallsLoading(false);
-    }
-  }, []);
+        setBallsError(null);
+      } catch (err) {
+        setBallsError(err instanceof Error ? err.message : "Failed to load ball feed.");
+      } finally {
+        setBallsLoading(false);
+      }
+    },
+    [persistSnapshot]
+  );
 
   // Restore saved Bearer token on mount.
   useEffect(() => {
@@ -280,7 +337,11 @@ export default function App() {
         const wasNewSeq = ball.seq > lastSeqRef.current;
         lastSeqRef.current = advanceCursorFromBalls(lastSeqRef.current, [ball]);
 
-        setBalls((prev) => mergeBall(prev, ball).balls);
+        const merged = mergeBall(latestBallsRef.current, ball);
+        if (merged.added) {
+          setBalls(merged.balls);
+          persistSnapshot(latestScorecardRef.current, merged.balls);
+        }
 
         if (wasNewSeq) {
           setBallsError(null);
@@ -429,6 +490,13 @@ export default function App() {
       </div>
 
       <main className="main-content">
+        {connectionStatus === "offline" && (
+          <div className="offline-banner" role="status" aria-live="polite">
+            {lastUpdatedAt
+              ? `Offline, last updated ${formatOfflineTimestamp(lastUpdatedAt)}`
+              : "Offline — waiting for connection"}
+          </div>
+        )}
         {resyncNotice && (
           <div className="resync-notice" role="status" aria-live="polite">
             <span>{resyncNotice}</span>

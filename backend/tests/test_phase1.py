@@ -218,10 +218,12 @@ async def test_spa_serving_and_api_404(client):
     root = await client.get("/")
     assert root.status_code == 200
     assert "Krikbuzz Test SPA" in root.text
+    assert root.headers.get("cache-control") == "no-cache"
 
     deep = await client.get("/matches/demo")
     assert deep.status_code == 200
     assert "Krikbuzz Test SPA" in deep.text
+    assert deep.headers.get("cache-control") == "no-cache"
 
     asset = await client.get("/assets/app.js")
     assert asset.status_code == 200

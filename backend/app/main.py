@@ -125,9 +125,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if full_path:
             candidate = (dist_dir / full_path).resolve()
             if _is_within_dir(candidate, dist_dir) and candidate.is_file():
-                return FileResponse(candidate)
+                # Ensure browsers always check for a new service worker / app shell deploy.
+                headers = {"Cache-Control": "no-cache"} if full_path in {"sw.js", "index.html"} else None
+                return FileResponse(candidate, headers=headers)
 
-        return FileResponse(index_file)
+        return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
 
     return app
 
