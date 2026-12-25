@@ -285,3 +285,53 @@ async def test_full_match_two_loops_batch_commentary_counts_zero_on_second_loop(
     )
     assert loop2_calls == 0
     assert all(s == "llm" for s in loop2_sources)
+
+
+@pytest.mark.parametrize(
+    "bad_line",
+    [
+        "FOUR! Aarav Sharma is nearing a fifty with that drive!",
+        "FOUR! That brings up a half-century for Aarav Sharma!",
+        "FOUR! Aarav Sharma reaches his century off Yash Gupta!",
+        "FOUR! Thirty runs taken off Yash Gupta now!",
+        "FOUR! Aarav Sharma moves to fifty with a boundary!",
+        "FOUR! Hat-trick threat from Yash Gupta after that shot!",
+        "FOUR! Five-for on the cards for Yash Gupta!",
+        "FOUR! Aarav Sharma smashes Yash Gupta for a maiden!",
+    ],
+)
+def test_validate_commentary_rejects_number_words_and_milestones(bad_line):
+    four = {
+        "innings": 1,
+        "over": 1,
+        "ball_in_over": 1,
+        "striker": "Aarav Sharma",
+        "bowler": "Yash Gupta",
+        "runs_bat": 4,
+        "extra_type": None,
+        "extra_runs": 0,
+        "wicket_type": None,
+    }
+    assert validate_commentary_line(bad_line, four) is False
+
+
+async def test_commentary_queue_full_emits_template_fallback(app):
+    worker = CommentaryWorker(
+        session_factory=app.state.session_factory,
+        hub=app.state.hub,
+        max_queue_size=1,
+    )
+    received: list[dict] = []
+
+    orig_broadcast = app.state.hub.broadcast
+    app.state.hub.broadcast = lambda match_id, msg: received.append(msg)
+    try:
+        b1 = {"seq": 1, "matchId": "demo", "striker": "Aarav Sharma", "bowler": "Yash Gupta", "runsBat": 1, "extraType": None, "extraRuns": 0, "wicketType": None, "over": 1, "ballInOver": 1}
+        b2 = {**b1, "seq": 2, "runsBat": 4}
+        worker.enqueue(b1)  # fills queue (size 1)
+        worker.enqueue(b2)  # queue is FULL -> must emit template commentary immediately!
+        await asyncio.sleep(0.05)
+    finally:
+        app.state.hub.broadcast = orig_broadcast
+
+    assert any(m.get("type") == "commentary" and m.get("ballSeq") == 2 and m.get("source") == "template" for m in received)

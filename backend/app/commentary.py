@@ -35,6 +35,54 @@ _WICKET_FALSE_RE = re.compile(
 )
 _BOUNDARY_FALSE_RE = re.compile(r"\b(?:four|six|boundary|maximum|over the ropes)\b", re.IGNORECASE)
 
+_NUMBER_WORDS: dict[str, int] = {
+    "zero": 0,
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "eleven": 11,
+    "twelve": 12,
+    "thirteen": 13,
+    "fourteen": 14,
+    "fifteen": 15,
+    "sixteen": 16,
+    "seventeen": 17,
+    "eighteen": 18,
+    "nineteen": 19,
+    "twenty": 20,
+    "thirty": 30,
+    "forty": 40,
+    "fifty": 50,
+    "sixty": 60,
+    "seventy": 70,
+    "eighty": 80,
+    "ninety": 90,
+    "hundred": 100,
+    "thousand": 1000,
+}
+
+_NUMBER_WORD_RE = re.compile(
+    r"\b(" + "|".join(_NUMBER_WORDS.keys()) + r")\b",
+    re.IGNORECASE,
+)
+
+_MILESTONE_CLAIM_RE = re.compile(
+    r"\b(?:"
+    r"half[\s-]century|century|ton|fifties|fifty|"
+    r"hat[\s-]trick|hattrick|five[\s-]for|fifer|maiden|"
+    r"nearing|approaching|brings\s+up|reaches|moves\s+to|"
+    r"milestone|personal\s+best|record|fastest"
+    r")\b",
+    re.IGNORECASE,
+)
+
 
 def template_commentary(ball: dict[str, Any]) -> str:
     """Deterministic 1-line commentary built strictly from ball data."""
@@ -91,6 +139,25 @@ def has_ungrounded_numbers(text: str, ball: dict[str, Any]) -> bool:
     return any(num not in allowed for num in found)
 
 
+def has_ungrounded_number_words_or_milestones(text: str, ball: dict[str, Any]) -> bool:
+    """Reject milestone claims or number words not supported by the single ball."""
+    if _MILESTONE_CLAIM_RE.search(text):
+        return True
+
+    runs_bat = int(ball.get("runsBat", ball.get("runs_bat", 0)))
+    extra_runs = int(ball.get("extraRuns", ball.get("extra_runs", 0)))
+    allowed_values = {
+        runs_bat,
+        extra_runs,
+        max(0, extra_runs - 1),
+        runs_bat + extra_runs,
+    }
+    for word in _NUMBER_WORD_RE.findall(text):
+        if _NUMBER_WORDS[word.lower()] not in allowed_values:
+            return True
+    return False
+
+
 def _mentions_ball_player(text: str, ball: dict[str, Any]) -> bool:
     lowered = text.lower()
     names = [
@@ -112,7 +179,7 @@ def validate_commentary_line(text: str, ball: dict[str, Any]) -> bool:
     line = text.strip()
     if not line or "\n" in line or len(line) > 180:
         return False
-    if has_ungrounded_numbers(line, ball):
+    if has_ungrounded_numbers(line, ball) or has_ungrounded_number_words_or_milestones(line, ball):
         return False
 
     lowered = line.lower()
@@ -200,11 +267,36 @@ class CommentaryWorker:
                 setattr(self, task_attr, None)
 
     def enqueue(self, ball_payload: dict[str, Any]) -> None:
-        """Fire-and-forget enqueue; never blocks or delays the live simulator."""
+        """Fire-and-forget enqueue; falls back to template immediately if queue is full."""
         try:
             self._queue.put_nowait(ball_payload)
         except asyncio.QueueFull:
-            logger.warning("Commentary queue full; dropping seq=%s", ball_payload.get("seq"))
+            seq = int(ball_payload["seq"])
+            match_id = str(ball_payload["matchId"])
+            text = template_commentary(ball_payload)
+            logger.warning("Commentary queue full; emitting template fallback for seq=%s", seq)
+            event = {
+                "type": "commentary",
+                "ballSeq": seq,
+                "matchId": match_id,
+                "text": text,
+                "source": "template",
+            }
+            self.hub.broadcast(match_id, event)
+            try:
+                loop = asyncio.get_running_loop()
+                loop.create_task(self._persist_commentary(seq, text, "template"))
+            except RuntimeError:
+                pass
+
+    async def _persist_commentary(self, seq: int, text: str, source: str) -> None:
+        try:
+            async with self.session_factory() as session:
+                if await session.get(Commentary, seq) is None:
+                    session.add(Commentary(ball_seq=seq, text=text, source=source))
+                    await session.commit()
+        except Exception:
+            logger.exception("Failed persisting template fallback commentary for seq=%s", seq)
 
     def request_prefetch(self, start_index: int) -> None:
         """Schedule a non-blocking lookahead prefetch starting near `start_index`."""
