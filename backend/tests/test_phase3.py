@@ -390,3 +390,45 @@ async def test_loop_restart_predictions_work_and_seq_keeps_rising(app, client):
     assert res_c2_o2.status_code == 201
     assert res_c2_o2.json()["cycle"] == 2
     assert res_c2_o2.json()["over"] == 2
+
+
+async def test_prediction_races_first_delivery_atomically(app, client):
+    """If simulator holds the match lock to deliver ball 1, prediction MUST wait and get 409."""
+    sim = app.state.simulator
+    token = await _signup_token(client, "lockrace@example.com", "LockRacer")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Hold the simulator lock while we commit ball 1 of over 1,
+    # and launch a prediction request concurrently while the lock is held.
+    async with sim._lock:
+        pred_task = asyncio.create_task(
+            client.post(
+                "/api/matches/demo/predictions",
+                json={"innings": 1, "over": 1, "bucket": "6-10"},
+                headers=headers,
+            )
+        )
+        # Give pred_task a chance to run up to the lock (or finish early if not locked!).
+        await asyncio.sleep(0.05)
+
+        async with app.state.session_factory() as session:
+            session.add(
+                Ball(
+                    seq=1,
+                    match_id=DEMO_MATCH_ID,
+                    cycle=1,
+                    innings=1,
+                    over=1,
+                    ball_in_over=1,
+                    striker=TEAM_A.players[0],
+                    non_striker=TEAM_A.players[1],
+                    bowler=TEAM_B.players[6],
+                    runs_bat=0,
+                    extra_runs=0,
+                    legal=True,
+                )
+            )
+            await session.commit()
+
+    pred_res = await pred_task
+    assert pred_res.status_code == 409

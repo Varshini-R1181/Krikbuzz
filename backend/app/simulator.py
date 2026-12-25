@@ -264,6 +264,11 @@ class MatchSimulator:
         self._last_seq: int = 0
         self._initialized = False
 
+    @property
+    def lock(self) -> asyncio.Lock:
+        """Match delivery lock shared with predictions so lock checks are atomic."""
+        return self._lock
+
     async def initialize(self) -> None:
         """Resume sequence counter from max(seq) so seq never resets across restarts."""
         async with self._lock:
