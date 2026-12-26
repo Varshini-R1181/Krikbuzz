@@ -13,6 +13,7 @@ import {
   fetchLeaderboard,
   fetchMatches,
   fetchMe,
+  fetchSummaries,
 } from "./lib/api";
 import {
   advanceCursorFromBalls,
@@ -33,6 +34,7 @@ import type {
   ChatMessage,
   CommentaryItem,
   ConnectionStatus,
+  InningsSummary,
   LeaderboardEntry,
   MatchScorecard,
   PredictionWindow,
@@ -65,6 +67,7 @@ export default function App() {
   const [openWindow, setOpenWindow] = useState<PredictionWindow | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [commentaryBySeq, setCommentaryBySeq] = useState<Record<number, CommentaryItem>>({});
+  const [summaries, setSummaries] = useState<InningsSummary[]>([]);
 
   const [matchLoading, setMatchLoading] = useState(() => !initialSnapshot?.scorecard);
   const [matchError, setMatchError] = useState<string | null>(null);
@@ -171,6 +174,24 @@ export default function App() {
       setChatError(err instanceof Error ? err.message : "Failed to load chat.");
     } finally {
       setChatLoading(false);
+    }
+  }, []);
+
+  const upsertSummary = useCallback((summary: InningsSummary) => {
+    setSummaries((prev) => {
+      if (prev.some((s) => s.cycle === summary.cycle && s.innings === summary.innings)) {
+        return prev;
+      }
+      return [...prev, summary].slice(-24);
+    });
+  }, []);
+
+  const loadSummaries = useCallback(async () => {
+    try {
+      const items = await fetchSummaries(MATCH_ID, 24);
+      setSummaries(items);
+    } catch {
+      // Non-critical; live feed still works if summaries fail to load.
     }
   }, []);
 
@@ -316,6 +337,17 @@ export default function App() {
           void loadInitialBalls(true);
           return;
         }
+        if (parsed && typeof parsed === "object" && (parsed as { type?: unknown }).type === "summary") {
+          const item = parsed as InningsSummary;
+          if (
+            typeof item.cycle === "number" &&
+            typeof item.innings === "number" &&
+            Array.isArray(item.highlights)
+          ) {
+            upsertSummary(item);
+          }
+          return;
+        }
         if (parsed && typeof parsed === "object" && (parsed as { type?: unknown }).type === "commentary") {
           const item = parsed as CommentaryItem;
           if (typeof item.ballSeq === "number" && typeof item.text === "string") {
@@ -394,6 +426,7 @@ export default function App() {
       loadLeaderboard(),
       loadChat(),
       loadCommentary(),
+      loadSummaries(),
     ]).then(() => {
       connectWs();
     });
@@ -406,7 +439,16 @@ export default function App() {
       wsRef.current?.close();
       wsRef.current = null;
     };
-  }, [appendChatMessage, loadChat, loadCommentary, loadInitialBalls, loadLeaderboard, loadMatch]);
+  }, [
+    appendChatMessage,
+    loadChat,
+    loadCommentary,
+    loadInitialBalls,
+    loadLeaderboard,
+    loadMatch,
+    loadSummaries,
+    upsertSummary,
+  ]);
 
   function handleAuthenticated(auth: AuthResponse) {
     setToken(auth.token);
@@ -514,12 +556,14 @@ export default function App() {
             <FeedTab
               balls={balls}
               commentaryBySeq={commentaryBySeq}
+              summaries={summaries}
               loading={ballsLoading}
               error={ballsError}
               onRetry={() => {
                 void loadInitialBalls();
                 void loadMatch();
                 void loadCommentary();
+                void loadSummaries();
               }}
             />
           </div>

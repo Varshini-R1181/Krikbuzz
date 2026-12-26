@@ -8,6 +8,7 @@ from app.auth import decode_access_token
 from app.commentary import get_recent_commentary
 from app.cricket import TEAMS_BY_MATCH
 from app.models import Ball, User
+from app.summaries import list_innings_summaries
 
 router = APIRouter(prefix="/api/matches", tags=["ai"])
 
@@ -114,3 +115,16 @@ async def list_commentary(
     _ensure_match_exists(match_id)
     items = await get_recent_commentary(request.app.state.session_factory, limit=limit)
     return {"commentary": items}
+
+
+@router.get("/{match_id}/summaries")
+async def list_summaries(
+    match_id: str,
+    request: Request,
+    limit: int = Query(default=24, ge=1, le=50),
+) -> dict:
+    _ensure_match_exists(match_id)
+    items = await list_innings_summaries(
+        request.app.state.session_factory, match_id, limit=limit
+    )
+    return {"summaries": items}

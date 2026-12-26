@@ -118,6 +118,7 @@ class LLMClient:
                 ("gemini", "ask"): settings.gemini_daily_cap_ask,
                 ("gemini", "moderation"): settings.gemini_daily_cap_moderation,
                 ("gemini", "commentary"): settings.gemini_daily_cap_commentary,
+                ("gemini", "summary"): settings.gemini_daily_cap_summary,
             },
             rpm_limits={
                 "groq": settings.groq_rpm,
@@ -341,6 +342,50 @@ class LLMClient:
 
         return _parse_commentary_batch_json(reply)
 
+    async def phrase_innings_summary(
+        self,
+        facts: dict[str, Any],
+        timeout_seconds: float = 5.0,
+    ) -> dict[str, Any] | None:
+        """Phrase code-selected innings highlights using Gemini only (no invented facts)."""
+        if not self._has_provider("gemini"):
+            return None
+
+        system_prompt = (
+            "You are a cricket summariser. Rewrite the provided JSON innings facts into a crisp "
+            "headline (max 14 words) and EXACTLY 3 highlight sentences (max 18 words each). "
+            "Use ONLY the player names, team names, and numbers in the JSON. "
+            "Do NOT add new names, milestones, number words, records, or predictions. "
+            'Respond ONLY with JSON: {"headline": "...", "highlights": ["...", "...", "..."]}.'
+        )
+        prompt_facts = {
+            "innings": facts["innings"],
+            "battingTeam": facts["battingTeam"],
+            "runs": facts["runs"],
+            "wickets": facts["wickets"],
+            "overs": facts["overs"],
+            "topScorer": facts["topScorer"],
+            "bestBowler": facts["bestBowler"],
+            "biggestOver": facts["biggestOver"],
+        }
+        try:
+            reply = await asyncio.wait_for(
+                self._call_provider(
+                    "gemini",
+                    "summary",
+                    system_prompt,
+                    json.dumps(prompt_facts, separators=(",", ":")),
+                    timeout_seconds=timeout_seconds,
+                    max_tokens=220,
+                ),
+                timeout=timeout_seconds,
+            )
+        except (_RateLimitedError, asyncio.TimeoutError, Exception) as exc:
+            logger.warning("Gemini innings summary failed: %s", exc)
+            return None
+
+        return _parse_summary_json(reply)
+
     async def _call_gemini(
         self,
         client: httpx.AsyncClient,
@@ -443,3 +488,27 @@ def _parse_commentary_batch_json(reply: str | None) -> dict[int, str]:
         if isinstance(idx, int) and isinstance(line, str) and line.strip():
             lines[idx] = " ".join(line.splitlines()).strip().strip('"')
     return lines
+
+
+def _parse_summary_json(reply: str | None) -> dict[str, Any] | None:
+    if not reply:
+        return None
+    match = re.search(r"\{.*\}", reply, re.DOTALL)
+    if not match:
+        return None
+    try:
+        parsed = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    headline = parsed.get("headline")
+    highlights = parsed.get("highlights")
+    if not isinstance(headline, str) or not isinstance(highlights, list) or len(highlights) != 3:
+        return None
+    if not all(isinstance(h, str) for h in highlights):
+        return None
+    return {
+        "headline": " ".join(headline.splitlines()).strip(),
+        "highlights": [" ".join(h.splitlines()).strip() for h in highlights],
+    }

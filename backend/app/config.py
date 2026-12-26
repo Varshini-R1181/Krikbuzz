@@ -35,6 +35,7 @@ class Settings:
     gemini_daily_cap_ask: int = 100
     gemini_daily_cap_moderation: int = 100
     gemini_daily_cap_commentary: int = 100
+    gemini_daily_cap_summary: int = 30
     groq_rpm: int = 30
     gemini_rpm: int = 15
     commentary_batch_size: int = 20
@@ -83,6 +84,7 @@ def load_settings() -> Settings:
     gemini_daily_cap_ask = int(os.getenv("GEMINI_DAILY_CAP_ASK", "100"))
     gemini_daily_cap_moderation = int(os.getenv("GEMINI_DAILY_CAP_MODERATION", "100"))
     gemini_daily_cap_commentary = int(os.getenv("GEMINI_DAILY_CAP_COMMENTARY", str(llm_daily_cap)))
+    gemini_daily_cap_summary = int(os.getenv("GEMINI_DAILY_CAP_SUMMARY", "30"))
     groq_rpm = int(os.getenv("GROQ_RPM", "30"))
     gemini_rpm = int(os.getenv("GEMINI_RPM", "15"))
     commentary_batch_size = int(os.getenv("COMMENTARY_BATCH_SIZE", "20"))
@@ -112,6 +114,7 @@ def load_settings() -> Settings:
         gemini_daily_cap_ask=gemini_daily_cap_ask,
         gemini_daily_cap_moderation=gemini_daily_cap_moderation,
         gemini_daily_cap_commentary=gemini_daily_cap_commentary,
+        gemini_daily_cap_summary=gemini_daily_cap_summary,
         groq_rpm=groq_rpm,
         gemini_rpm=gemini_rpm,
         commentary_batch_size=commentary_batch_size,

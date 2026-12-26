@@ -5,6 +5,7 @@ import type {
   Bucket,
   ChatMessage,
   CommentaryItem,
+  InningsSummary,
   LeaderboardResponse,
   MatchSummary,
   PredictionResponse,
@@ -164,6 +165,16 @@ export async function fetchCommentary(
     `/api/matches/${encodeURIComponent(matchId)}/commentary?limit=${limit}`
   );
   return data.commentary;
+}
+
+export async function fetchSummaries(
+  matchId: string,
+  limit = 24
+): Promise<InningsSummary[]> {
+  const data = await requestJson<{ summaries: InningsSummary[] }>(
+    `/api/matches/${encodeURIComponent(matchId)}/summaries?limit=${limit}`
+  );
+  return data.summaries;
 }
 
 export async function askMatch(

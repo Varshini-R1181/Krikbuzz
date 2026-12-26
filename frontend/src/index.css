@@ -385,6 +385,54 @@ input:focus-visible {
   gap: 0.6rem;
 }
 
+.feed-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.summary-card {
+  background: linear-gradient(135deg, #13284f 0%, #0e1e3a 100%);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-left: 4px solid var(--accent);
+  border-radius: 12px;
+  padding: 0.85rem 0.9rem;
+}
+
+.summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+
+.summary-badge {
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+}
+
+.summary-headline {
+  margin: 0;
+  font-size: 0.95rem;
+  line-height: 1.35;
+}
+
+.summary-highlights {
+  margin: 0.5rem 0 0;
+  padding-left: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.84rem;
+  color: #dbeafe;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
 .ball-card {
   display: flex;
   gap: 0.75rem;

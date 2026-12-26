@@ -1,9 +1,10 @@
 import { formatOverBall, getBallBadge } from "../lib/live";
-import type { BallMessage, CommentaryItem } from "../lib/types";
+import type { BallMessage, CommentaryItem, InningsSummary } from "../lib/types";
 
 interface FeedTabProps {
   balls: BallMessage[];
   commentaryBySeq: Record<number, CommentaryItem>;
+  summaries: InningsSummary[];
   loading: boolean;
   error: string | null;
   onRetry: () => void;
@@ -12,6 +13,7 @@ interface FeedTabProps {
 export default function FeedTab({
   balls,
   commentaryBySeq,
+  summaries,
   loading,
   error,
   onRetry,
@@ -51,40 +53,86 @@ export default function FeedTab({
   }
 
   const newestFirst = [...balls].reverse();
+  const minBallSeq = balls.length > 0 ? balls[0].seq : 0;
+  const maxBallSeq = balls.length > 0 ? balls[balls.length - 1].seq : 0;
+
+  // Group summaries by their matching ball `afterSeq`, keeping only summaries in the visible feed range
+  // (plus the most recent summary when newer than the feed tail).
+  const summariesByAfterSeq = new Map<number, InningsSummary[]>();
+  const pinnedTopSummaries: InningsSummary[] = [];
+
+  for (const summary of summaries) {
+    if (summary.afterSeq > maxBallSeq) {
+      pinnedTopSummaries.push(summary);
+    } else if (summary.afterSeq >= minBallSeq) {
+      const list = summariesByAfterSeq.get(summary.afterSeq) ?? [];
+      list.push(summary);
+      summariesByAfterSeq.set(summary.afterSeq, list);
+    }
+  }
+  pinnedTopSummaries.sort((a, b) => b.afterSeq - a.afterSeq);
+
+  function renderSummaryCard(summary: InningsSummary) {
+    return (
+      <article
+        key={`summary-${summary.cycle}-${summary.innings}`}
+        className="summary-card"
+        aria-label={`Innings ${summary.innings} summary`}
+      >
+        <div className="summary-head">
+          <span className="summary-badge">
+            Innings {summary.innings} Summary · Cycle {summary.cycle}
+          </span>
+          <span className="muted-small">3 Highlights</span>
+        </div>
+        <h3 className="summary-headline">{summary.headline}</h3>
+        <ul className="summary-highlights">
+          {summary.highlights.map((item, idx) => (
+            <li key={idx}>{item}</li>
+          ))}
+        </ul>
+      </article>
+    );
+  }
 
   return (
     <div className="feed-list" aria-label="Ball-by-ball feed">
+      {pinnedTopSummaries.map(renderSummaryCard)}
       {newestFirst.map((ball) => {
         const badge = getBallBadge(ball);
+        const attachedSummaries = summariesByAfterSeq.get(ball.seq) ?? [];
         return (
-          <article key={ball.seq} className={`ball-card ball-card-${badge.tone}`}>
-            <div className="ball-card-left">
-              <span className="over-badge">{formatOverBall(ball)}</span>
-              <span className={`chip chip-lg chip-${badge.tone}`}>{badge.short}</span>
-            </div>
-            <div className="ball-card-body">
-              <div className="ball-card-head">
-                <span className={`outcome-label outcome-${badge.tone}`}>
-                  {badge.textLabel}
-                </span>
-                <span className="seq-tag">#{ball.seq}</span>
+          <div key={ball.seq} className="feed-entry">
+            {attachedSummaries.map(renderSummaryCard)}
+            <article className={`ball-card ball-card-${badge.tone}`}>
+              <div className="ball-card-left">
+                <span className="over-badge">{formatOverBall(ball)}</span>
+                <span className={`chip chip-lg chip-${badge.tone}`}>{badge.short}</span>
               </div>
-              <p className="ball-matchup">
-                {ball.bowler} to {ball.striker}
-              </p>
-              {ball.wicketType && ball.playerOut && (
-                <p className="ball-detail">
-                  Out: {ball.playerOut} ({ball.wicketType.replace("_", " ")})
+              <div className="ball-card-body">
+                <div className="ball-card-head">
+                  <span className={`outcome-label outcome-${badge.tone}`}>
+                    {badge.textLabel}
+                  </span>
+                  <span className="seq-tag">#{ball.seq}</span>
+                </div>
+                <p className="ball-matchup">
+                  {ball.bowler} to {ball.striker}
                 </p>
-              )}
-              {!ball.legal && (
-                <p className="ball-detail">Extra delivery · ball to be re-bowled</p>
-              )}
-              {commentaryBySeq[ball.seq] && (
-                <p className="ball-commentary">{commentaryBySeq[ball.seq].text}</p>
-              )}
-            </div>
-          </article>
+                {ball.wicketType && ball.playerOut && (
+                  <p className="ball-detail">
+                    Out: {ball.playerOut} ({ball.wicketType.replace("_", " ")})
+                  </p>
+                )}
+                {!ball.legal && (
+                  <p className="ball-detail">Extra delivery · ball to be re-bowled</p>
+                )}
+                {commentaryBySeq[ball.seq] && (
+                  <p className="ball-commentary">{commentaryBySeq[ball.seq].text}</p>
+                )}
+              </div>
+            </article>
+          </div>
         );
       })}
     </div>

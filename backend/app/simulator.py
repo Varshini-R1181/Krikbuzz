@@ -250,6 +250,7 @@ class MatchSimulator:
         interval_seconds: float = 2.0,
         seed: int | None = None,
         commentary_worker: Any = None,
+        summary_worker: Any = None,
         script: tuple[dict[str, Any], ...] | list[dict[str, Any]] | None = None,
     ) -> None:
         self.session_factory = session_factory
@@ -257,6 +258,7 @@ class MatchSimulator:
         self.match_id = match_id
         self.interval_seconds = interval_seconds
         self.commentary_worker = commentary_worker
+        self.summary_worker = summary_worker
         self.script = list(script) if script is not None else list(DEMO_MATCH_SCRIPT)
         self._rng = random.Random(seed)
         self._lock = asyncio.Lock()
@@ -382,16 +384,32 @@ class MatchSimulator:
                 await session.commit()
                 self._last_seq = next_seq
 
+            # Detect whether this delivery just completed its innings.
+            all_cycle_balls = (
+                [ball]
+                if delivery["cycle"] > current_cycle
+                else [*cycle_balls, ball]
+            )
+            post_state = derive_next_state(all_cycle_balls, delivery["cycle"], self.match_id)
+            innings_ended = (
+                post_state.innings != delivery["innings"]
+                or post_state.cycle != delivery["cycle"]
+            )
+
             sent_at_ms = int(time.time() * 1000)
             payload = serialize_ball(ball, sent_at_ms=sent_at_ms)
             # Broadcast inside the lock (non-blocking) so seq order never swaps across concurrent calls.
             self.hub.broadcast(self.match_id, payload)
-        # Never await commentary generation in the simulator (SPEC section 7).
+        # Never await commentary or summary generation in the simulator (SPEC section 7).
         if self.commentary_worker is not None:
             self.commentary_worker.enqueue(payload)
             if hasattr(self.commentary_worker, "request_prefetch"):
                 # Prefetch ahead of play in batches of 20 without blocking live balls.
                 self.commentary_worker.request_prefetch(ball_index + 1)
+        if innings_ended and self.summary_worker is not None:
+            self.summary_worker.enqueue(
+                self.match_id, delivery["cycle"], delivery["innings"], next_seq
+            )
         return payload
 
 

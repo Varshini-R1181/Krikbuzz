@@ -24,6 +24,7 @@ from app.routes import matches as matches_routes
 from app.routes import predictions as predictions_routes
 from app.routes import ws as ws_routes
 from app.simulator import MatchSimulator
+from app.summaries import InningsSummaryWorker
 from app.ws_hub import WebSocketHub
 
 
@@ -64,12 +65,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             batch_size=cfg.commentary_batch_size,
             script=DEMO_MATCH_SCRIPT,
         )
+        summary_worker = InningsSummaryWorker(
+            session_factory=session_factory,
+            hub=hub,
+            llm_client=llm,
+        )
         simulator = MatchSimulator(
             session_factory=session_factory,
             hub=hub,
             match_id=DEMO_MATCH_ID,
             interval_seconds=cfg.sim_interval_seconds,
             commentary_worker=commentary_worker,
+            summary_worker=summary_worker,
             script=DEMO_MATCH_SCRIPT,
         )
 
@@ -80,6 +87,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.simulator = simulator
         app.state.llm = llm
         app.state.commentary_worker = commentary_worker
+        app.state.summary_worker = summary_worker
         app.state.chat_rate_limiter = SlidingWindowRateLimiter(max_requests=5, window_seconds=10.0)
         app.state.ask_rate_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=60.0)
 
@@ -88,6 +96,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await seed_admin(session_factory, cfg)
         await simulator.initialize()
         commentary_worker.start()
+        summary_worker.start()
         if cfg.enable_simulator:
             simulator.start()
 
@@ -95,6 +104,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             yield
         finally:
             await simulator.stop()
+            await summary_worker.stop()
             await commentary_worker.stop()
             await hub.close_all()
             await engine.dispose()

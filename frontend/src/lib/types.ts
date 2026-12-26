@@ -137,6 +137,17 @@ export interface CommentaryItem {
   source: "llm" | "template";
 }
 
+export interface InningsSummary {
+  type?: "summary";
+  matchId: string;
+  cycle: number;
+  innings: number;
+  afterSeq: number;
+  headline: string;
+  highlights: string[];
+  source: "llm" | "template";
+}
+
 export interface AskResponse {
   answer: string;
   evidence: number[];
