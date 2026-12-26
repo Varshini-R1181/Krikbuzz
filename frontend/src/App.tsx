@@ -16,6 +16,11 @@ import {
   fetchSummaries,
 } from "./lib/api";
 import {
+  computeCatchUpSummary,
+  isReplayedBall,
+  type CatchUpSummary,
+} from "./lib/catchUp";
+import {
   advanceCursorFromBalls,
   buildWsUrl,
   calcBackoffMs,
@@ -94,6 +99,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [resyncNotice, setResyncNotice] = useState<string | null>(null);
+  const [catchUp, setCatchUp] = useState<CatchUpSummary | null>(null);
 
   // Never initialize cursor from cached scorecard summary — only from cached balls actually received.
   const lastSeqRef = useRef<number>(
@@ -113,6 +119,28 @@ export default function App() {
   const reconnectTimerRef = useRef<number | null>(null);
   const attemptRef = useRef<number>(0);
   const unmountedRef = useRef<boolean>(false);
+  const hasConnectedOnceRef = useRef<boolean>(false);
+  const catchUpWindowRef = useRef<{
+    active: boolean;
+    sinceSeq: number;
+    balls: BallMessage[];
+    settleTimer: number | null;
+  }>({ active: false, sinceSeq: 0, balls: [], settleTimer: null });
+
+  const finalizeCatchUp = useCallback(() => {
+    const win = catchUpWindowRef.current;
+    if (win.settleTimer !== null) {
+      window.clearTimeout(win.settleTimer);
+      win.settleTimer = null;
+    }
+    if (!win.active) return;
+    win.active = false;
+    const summary = computeCatchUpSummary(win.balls);
+    win.balls = [];
+    if (summary) {
+      setCatchUp(summary);
+    }
+  }, []);
 
   const persistSnapshot = useCallback(
     (nextScorecard: MatchScorecard | null, nextBalls: BallMessage[]) => {
@@ -317,6 +345,21 @@ export default function App() {
         if (unmountedRef.current) return;
         attemptRef.current = 0;
         setConnectionStatus("live");
+
+        // Show a "Catch me up" card after a real reconnect (not on the initial page open).
+        if (hasConnectedOnceRef.current && lastSeqRef.current > 0) {
+          const win = catchUpWindowRef.current;
+          if (win.settleTimer !== null) {
+            window.clearTimeout(win.settleTimer);
+          }
+          win.active = true;
+          win.sinceSeq = lastSeqRef.current;
+          win.balls = [];
+          win.settleTimer = window.setTimeout(() => {
+            finalizeCatchUp();
+          }, 1200);
+        }
+        hasConnectedOnceRef.current = true;
       };
 
       ws.onmessage = (event) => {
@@ -364,6 +407,16 @@ export default function App() {
         }
         const ball = parseBallMessage(parsed);
         if (!ball) return;
+
+        // Collect replayed balls during a reconnect window; finalize on the first live ball.
+        const win = catchUpWindowRef.current;
+        if (win.active) {
+          if (isReplayedBall(ball, win.sinceSeq)) {
+            win.balls.push(ball);
+          } else if (typeof ball.sentAt === "number") {
+            finalizeCatchUp();
+          }
+        }
 
         // Advance cursor synchronously from received ball (safe under React concurrent mode).
         const wasNewSeq = ball.seq > lastSeqRef.current;
@@ -434,6 +487,10 @@ export default function App() {
     return () => {
       unmountedRef.current = true;
       clearTimer();
+      if (catchUpWindowRef.current.settleTimer !== null) {
+        window.clearTimeout(catchUpWindowRef.current.settleTimer);
+        catchUpWindowRef.current.settleTimer = null;
+      }
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
       wsRef.current?.close();
@@ -441,6 +498,7 @@ export default function App() {
     };
   }, [
     appendChatMessage,
+    finalizeCatchUp,
     loadChat,
     loadCommentary,
     loadInitialBalls,
@@ -550,6 +608,52 @@ export default function App() {
               Dismiss
             </button>
           </div>
+        )}
+        {catchUp && (
+          <section className="catchup-card" role="status" aria-live="polite" aria-label="Catch me up">
+            <div className="catchup-head">
+              <div>
+                <strong>Catch me up</strong>
+                <span className="catchup-sub">
+                  {" "}
+                  · {catchUp.ballsCount} ball{catchUp.ballsCount === 1 ? "" : "s"} missed (#
+                  {catchUp.fromSeq}
+                  {catchUp.toSeq > catchUp.fromSeq ? `–#${catchUp.toSeq}` : ""})
+                </span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setCatchUp(null)}
+              >
+                Dismiss
+              </button>
+            </div>
+            <div className="catchup-stats">
+              <div className="catchup-stat">
+                <span className="catchup-val">{catchUp.runs}</span>
+                <span className="catchup-lbl">Runs</span>
+              </div>
+              <div className="catchup-stat">
+                <span className="catchup-val">{catchUp.wickets}</span>
+                <span className="catchup-lbl">Wickets</span>
+              </div>
+              <div className="catchup-stat">
+                <span className="catchup-val">{catchUp.boundaries}</span>
+                <span className="catchup-lbl">
+                  Boundaries
+                  {catchUp.boundaries > 0 ? ` (${catchUp.fours}×4, ${catchUp.sixes}×6)` : ""}
+                </span>
+              </div>
+            </div>
+            {catchUp.keyMoments.length > 0 && (
+              <ul className="catchup-moments">
+                {catchUp.keyMoments.map((moment, idx) => (
+                  <li key={idx}>{moment}</li>
+                ))}
+              </ul>
+            )}
+          </section>
         )}
         {activeTab === "feed" && (
           <div id="panel-feed" role="tabpanel" aria-labelledby="tab-feed">
