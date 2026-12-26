@@ -1,9 +1,16 @@
+import re
+
 from pydantic import BaseModel, EmailStr, Field, field_validator
+
+_UNSAFE_NAME_HTML_RE = re.compile(
+    r"<\s*/?\s*(?:script|iframe|object|embed|svg|img|style|link|meta)\b|javascript\s*:|\bon\w+\s*=",
+    re.IGNORECASE,
+)
 
 
 class SignupRequest(BaseModel):
-    email: EmailStr
-    password: str = Field(min_length=6)
+    email: EmailStr = Field(max_length=255)
+    password: str = Field(min_length=6, max_length=72)
     name: str = Field(min_length=1, max_length=120)
 
     @field_validator("email")
@@ -17,6 +24,8 @@ class SignupRequest(BaseModel):
         cleaned = value.strip()
         if not cleaned:
             raise ValueError("Name cannot be blank.")
+        if _UNSAFE_NAME_HTML_RE.search(cleaned):
+            raise ValueError("Name contains disallowed HTML or script content.")
         return cleaned
 
     @field_validator("password")
@@ -29,8 +38,8 @@ class SignupRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
-    password: str = Field(min_length=1)
+    email: EmailStr = Field(max_length=255)
+    password: str = Field(min_length=1, max_length=128)
 
     @field_validator("email")
     @classmethod

@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -91,6 +91,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.summary_worker = summary_worker
         app.state.chat_rate_limiter = SlidingWindowRateLimiter(max_requests=5, window_seconds=10.0)
         app.state.ask_rate_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=60.0)
+        app.state.login_fail_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=60.0)
+        app.state.login_fail_ip_limiter = SlidingWindowRateLimiter(max_requests=30, window_seconds=60.0)
+        app.state.signup_rate_limiter = SlidingWindowRateLimiter(max_requests=20, window_seconds=60.0)
+        app.state.ws_ip_counts = {}
 
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
@@ -112,6 +116,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="Krikbuzz Live", lifespan=lifespan)
     app.state.settings = cfg
+
+    # Security headers compatible with WebSockets, PWA service worker, and Web Speech API.
+    # No permissive CORS middleware is registered (same-origin by default).
+    csp_policy = (
+        "default-src 'self'; "
+        "script-src 'self'; "
+        "style-src 'self'; "
+        "img-src 'self' data:; "
+        "connect-src 'self' ws: wss:; "
+        "manifest-src 'self'; "
+        "worker-src 'self'; "
+        "frame-ancestors 'none'; "
+        "base-uri 'self'; "
+        "form-action 'self'"
+    )
+
+    @app.middleware("http")
+    async def add_security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Permissions-Policy"] = "microphone=(self), geolocation=(), camera=()"
+        response.headers["Content-Security-Policy"] = csp_policy
+        if cfg.env == "production" or request.headers.get("x-forwarded-proto") == "https":
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        return response
 
     app.include_router(health_routes.router)
     app.include_router(auth_routes.router)

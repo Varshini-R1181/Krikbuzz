@@ -8,6 +8,7 @@ from app.auth import decode_access_token
 from app.commentary import get_recent_commentary
 from app.cricket import TEAMS_BY_MATCH
 from app.models import Ball, User
+from app.rate_limit import read_client_ip
 from app.summaries import list_innings_summaries
 
 router = APIRouter(prefix="/api/matches", tags=["ai"])
@@ -38,13 +39,7 @@ def _ensure_match_exists(match_id: str) -> None:
 
 
 def _read_client_ip(request: Request) -> str:
-    """Read client IP behind Render's reverse proxy (rightmost X-Forwarded-For entry)."""
-    forwarded = request.headers.get("x-forwarded-for", "")
-    if forwarded:
-        parts = [part.strip() for part in forwarded.split(",") if part.strip()]
-        if parts:
-            return parts[-1]
-    return request.client.host if request.client else "unknown"
+    return read_client_ip(request.headers, request.client)
 
 
 async def _verified_user_id(request: Request) -> int | None:

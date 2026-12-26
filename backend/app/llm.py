@@ -397,12 +397,14 @@ class LLMClient:
             f"https://generativelanguage.googleapis.com/v1beta/models/"
             f"{self.gemini_model}:generateContent"
         )
+        # Pass the API key in a header instead of ?key= so it never leaks into error URLs/logs.
+        headers = {"x-goog-api-key": self.gemini_api_key}
         payload = {
             "system_instruction": {"parts": [{"text": system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
             "generationConfig": {"maxOutputTokens": max_tokens, "temperature": 0.1},
         }
-        res = await client.post(url, params={"key": self.gemini_api_key}, json=payload)
+        res = await client.post(url, headers=headers, json=payload)
         if res.status_code == 429:
             raise _RateLimitedError("Gemini HTTP 429")
         res.raise_for_status()
