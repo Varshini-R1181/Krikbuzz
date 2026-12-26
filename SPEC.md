@@ -20,10 +20,12 @@ Browser -> REST (auth, predictions, chat, ask) -> services -> DB
 - users(id, email unique, pw_hash, name, role fan|admin)
 - balls(seq bigint PK, match_id, cycle, innings, over, ball_in_over, striker, non_striker, bowler, runs_bat, extra_type, extra_runs, wicket_type, player_out, legal, created_at); index (match_id, seq)
 - commentary(ball_seq PK, text, source llm|template)
+- commentary_cache(content_key PK, text, source llm|template, created_at)
+- innings_summaries(id PK, match_id, cycle, innings, after_seq, content_key, headline, highlights_json, source llm|template, created_at); UNIQUE(match_id, cycle, innings)
 - predictions(user_id, match_id, cycle, innings, over, bucket, points null); UNIQUE(user_id, match_id, cycle, innings, over)
 - chat(id, match_id, user_id, text, created_at)
 
-Keep the last 3 cycles of demo balls and prune older ones, so storage stays small. seq never resets, including after a restart (resume from max(seq)).
+Keep the last 12 cycles of demo balls and prune older ones, so storage stays small. seq never resets, including after a restart (resume from max(seq)). If `since` is older than retained history (`since < minRetainedSeq - 1`), the API sets `truncated: true` and the WebSocket sends a non-ball `{"type":"resync","reason":"stale_since","minRetainedSeq":...}` notice so the client reloads.
 
 ## 4. API rules
 Keep every path and shape from BRIEF.md exactly. Bearer JWT, bcrypt or argon2.
@@ -39,10 +41,13 @@ Only ball messages use `"type":"ball"` and `seq`. Commentary is `{"type":"commen
 Client: exponential backoff with jitter, ignore duplicate seq, show Live / Reconnecting / Offline.
 
 ## 6. Cricket and game rules
-- T20, one ball every 2.5 s, no pause over 3 s, loops forever; each loop is a new cycle.
-- Wides and no-balls add a run and are not legal balls. Byes and leg byes count for the team, not the batter.
+- T20, one fixed seeded match (`demo`), scheduled from a fixed monotonic deadline at 2.0 s intervals, no pause over 3 s, loops forever; each loop is a new cycle.
+- On a mid-innings deploy with a changed script, the simulator checks the persisted cycle prefix against the active script; if it differs, it starts a new cycle at ball 1 without mixing scripts while `seq` keeps increasing. Commentary and summary cache keys include the script hash so stale text is never reused.
+- 20 overs per side, 6 legal balls per over. Each bowler bowls at most 4 overs per innings and never two overs in a row.
+- Wides and no-balls add at least 1 run and are not legal balls (re-bowled). Byes and leg byes count for the team, not the batter.
 - A no-ball counts as a ball faced; a wide does not. Byes and leg byes are not charged to the bowler. A run out is not the bowler's wicket.
-- Strike rotates on odd runs and at the end of an over. Innings ends at 10 wickets, 20 overs or target passed.
+- Free hits follow a no-ball and clear on the next legal ball; only a run out can dismiss a batter on a free hit.
+- Strike rotates on odd physical runs and at the end of an over. A dismissed batter never bats again in that innings. Innings ends at 10 wickets, 20 overs or target passed.
 - Run rate = runs * 6 / legal balls (0 when none). Compute the scorecard from balls in one pure function.
 - Overs are numbered from 1. Predictions are open for the next over only and lock server-side at its first delivery, legal or not. For over 1 of an innings, open during the last over before it.
 - Score after the over ends: 10 exact bucket, 3 neighbouring bucket. All-out ends an over early: score what was bowled. Scoring must be idempotent.

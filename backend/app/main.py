@@ -69,6 +69,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             session_factory=session_factory,
             hub=hub,
             llm_client=llm,
+            script=DEMO_MATCH_SCRIPT,
         )
         simulator = MatchSimulator(
             session_factory=session_factory,

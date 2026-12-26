@@ -17,7 +17,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.demo_match import delivery_content_key
+from app.demo_match import delivery_content_key, script_hash as compute_script_hash
 from app.llm import LLMClient
 from app.models import Commentary, CommentaryCache
 from app.ws_hub import WebSocketHub
@@ -244,6 +244,7 @@ class CommentaryWorker:
         self.batch_size = max(1, batch_size)
         self.llm_timeout_seconds = llm_timeout_seconds
         self.script = list(script) if script is not None else []
+        self.script_hash = compute_script_hash(self.script) if self.script else ""
         self._queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=max_queue_size)
         self._prefetch_queue: asyncio.Queue[int] = asyncio.Queue(maxsize=16)
         self._cache: dict[str, str] = {}
@@ -354,7 +355,9 @@ class CommentaryWorker:
         if not chunk:
             return 0
 
-        keyed_balls = [(delivery_content_key(ball), ball) for ball in chunk]
+        keyed_balls = [
+            (delivery_content_key(ball, self.script_hash or None), ball) for ball in chunk
+        ]
         cached = await self._lookup_cached_keys([key for key, _ in keyed_balls])
         uncached = [(key, ball) for key, ball in keyed_balls if key not in cached]
         if not uncached:
@@ -388,7 +391,7 @@ class CommentaryWorker:
 
     async def generate_for_ball(self, ball: dict[str, Any]) -> tuple[str, str]:
         """Return cached validated LLM line if ready, else immediate template fallback."""
-        content_key = delivery_content_key(ball)
+        content_key = delivery_content_key(ball, self.script_hash or None)
         cached = await self._lookup_cached_text(content_key)
         if cached:
             return cached, "llm"

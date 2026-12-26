@@ -38,12 +38,15 @@ _WICKET_WEIGHTS = [0.45, 0.25, 0.12, 0.12, 0.06]
 
 
 def pick_bowler(bowling_team: Team, last_bowler: str | None, over_num: int) -> str:
+    # Rotate evenly across all 5 bowlers: max 4 overs each in T20, never consecutive.
     pool = list(bowling_team.players[6:])
-    candidates = [p for p in pool if p != last_bowler] or pool
-    return candidates[(over_num - 1) % len(candidates)]
+    chosen = pool[(over_num - 1) % len(pool)]
+    if chosen == last_bowler and len(pool) > 1:
+        chosen = pool[over_num % len(pool)]
+    return chosen
 
 
-def delivery_content_key(ball: dict[str, Any] | Any) -> str:
+def delivery_content_key(ball: dict[str, Any] | Any, script_hash: str | None = None) -> str:
     """Stable SHA-256 key derived purely from ball content (excludes seq and cycle)."""
 
     def _g(snake: str, camel: str | None = None, default: Any = None) -> Any:
@@ -55,7 +58,7 @@ def delivery_content_key(ball: dict[str, Any] | Any) -> str:
             return default
         return getattr(ball, snake, default)
 
-    canonical = {
+    canonical: dict[str, Any] = {
         "innings": int(_g("innings", default=1)),
         "over": int(_g("over", default=1)),
         "ball_in_over": int(_g("ball_in_over", "ballInOver", 1)),
@@ -69,6 +72,8 @@ def delivery_content_key(ball: dict[str, Any] | Any) -> str:
         "player_out": _g("player_out", "playerOut", None),
         "legal": bool(_g("legal", default=True)),
     }
+    if script_hash:
+        canonical["script_hash"] = script_hash
     encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
@@ -147,6 +152,7 @@ def _simulate_fixed_innings(
     legal_total = 0
     runs = 0
     wickets = 0
+    free_hit = False
 
     while wickets < MAX_WICKETS and legal_total < MAX_LEGAL_BALLS:
         if target is not None and runs >= target:
@@ -161,7 +167,16 @@ def _simulate_fixed_innings(
             non_striker=non_striker,
             bowler=bowler,
         )
+        # On a free hit (after a no-ball), only a run out can dismiss a batter.
+        if free_hit and delivery["wicket_type"] is not None and delivery["wicket_type"] != "run_out":
+            delivery["wicket_type"] = "run_out"
+            delivery["player_out"] = striker
         balls.append(delivery)
+
+        if delivery["extra_type"] == "noball":
+            free_hit = True
+        elif delivery["legal"]:
+            free_hit = False
 
         runs += delivery["runs_bat"] + delivery["extra_runs"]
         if delivery["wicket_type"] is not None:
@@ -201,4 +216,11 @@ def build_demo_match_script(
     return inn1 + inn2
 
 
+def script_hash(script: tuple[dict[str, Any], ...] | list[dict[str, Any]]) -> str:
+    """Stable hash of an entire match script (changes whenever any ball changes)."""
+    encoded = json.dumps(list(script), sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:16]
+
+
 DEMO_MATCH_SCRIPT: tuple[dict[str, Any], ...] = tuple(build_demo_match_script())
+DEMO_SCRIPT_HASH: str = script_hash(DEMO_MATCH_SCRIPT)

@@ -25,7 +25,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.cricket import ball_total_runs, compute_scorecard
-from app.demo_match import delivery_content_key
+from app.demo_match import delivery_content_key, script_hash as compute_script_hash
 from app.models import Ball, InningsSummary
 from app.ws_hub import WebSocketHub
 
@@ -163,10 +163,16 @@ _SAFE_CAPITALIZED = frozenset(
 )
 
 
-def innings_content_key(innings_balls: list[Ball | dict[str, Any]]) -> str:
+def innings_content_key(
+    innings_balls: list[Ball | dict[str, Any]],
+    script_hash: str | None = None,
+) -> str:
     """Deterministic SHA-256 over the ordered deliveries of an innings (ignores seq/cycle)."""
     keys = [delivery_content_key(b) for b in innings_balls]
-    payload = json.dumps(keys, separators=(",", ":")).encode("utf-8")
+    payload_obj: dict[str, Any] = {"balls": keys}
+    if script_hash:
+        payload_obj["script_hash"] = script_hash
+    payload = json.dumps(payload_obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 
 
@@ -376,11 +382,13 @@ class InningsSummaryWorker:
         llm_client: Any = None,
         llm_timeout_seconds: float = 5.0,
         max_queue_size: int = 32,
+        script: tuple[dict[str, Any], ...] | list[dict[str, Any]] | None = None,
     ) -> None:
         self.session_factory = session_factory
         self.hub = hub
         self.llm = llm_client
         self.llm_timeout_seconds = llm_timeout_seconds
+        self.script_hash = compute_script_hash(script) if script else ""
         self._queue: asyncio.Queue[tuple[str, int, int, int]] = asyncio.Queue(
             maxsize=max_queue_size
         )
@@ -445,7 +453,7 @@ class InningsSummaryWorker:
             if not inn_balls:
                 return None
 
-            content_key = innings_content_key(inn_balls)
+            content_key = innings_content_key(inn_balls, self.script_hash or None)
 
             # 2. Reuse existing phrasing across identical replayed cycles (0 extra LLM calls!).
             identical = (

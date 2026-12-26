@@ -24,7 +24,7 @@ from app.cricket import (
     compute_scorecard,
     runs_that_rotate_strike,
 )
-from app.demo_match import DEMO_MATCH_SCRIPT, pick_bowler
+from app.demo_match import DEMO_MATCH_SCRIPT, delivery_content_key, pick_bowler, script_hash
 from app.models import Ball
 from app.ws_hub import WebSocketHub
 
@@ -260,6 +260,7 @@ class MatchSimulator:
         self.commentary_worker = commentary_worker
         self.summary_worker = summary_worker
         self.script = list(script) if script is not None else list(DEMO_MATCH_SCRIPT)
+        self.script_hash = script_hash(self.script) if self.script else ""
         self._rng = random.Random(seed)
         self._lock = asyncio.Lock()
         self._task: asyncio.Task[None] | None = None
@@ -340,11 +341,13 @@ class MatchSimulator:
                     delivery = delivery_override
                     ball_index = len(cycle_balls)
                 elif self.script:
-                    # Fixed, seeded replay: every cycle replays the exact same sequence.
-                    if state.cycle > current_cycle:
-                        target_cycle = state.cycle
-                        ball_index = 0
-                    elif len(cycle_balls) >= len(self.script):
+                    # Check persisted prefix against the current script so a mid-innings
+                    # deploy never mixes old and new scripts; roll to a new cycle if it differs.
+                    prefix_matches = len(cycle_balls) <= len(self.script) and all(
+                        delivery_content_key(existing) == delivery_content_key(self.script[i])
+                        for i, existing in enumerate(cycle_balls)
+                    )
+                    if state.cycle > current_cycle or len(cycle_balls) >= len(self.script) or not prefix_matches:
                         target_cycle = current_cycle + 1
                         ball_index = 0
                     else:
