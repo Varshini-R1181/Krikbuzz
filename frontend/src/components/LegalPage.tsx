@@ -91,8 +91,8 @@ function PrivacyContent() {
           </li>
           <li>
             <strong>Password reset:</strong> the account ID, SHA-256 hash of a one-time reset token,
-            expiry, and used timestamp. The raw token is sent to the submitted account email via
-            configured SMTP and is not stored in the database.
+            expiry, and used timestamp. The raw token is sent to the submitted account email via the
+            configured mail transport (Brevo HTTPS API or SMTP) and is not stored in the database.
           </li>
         </ul>
         <p>
@@ -132,10 +132,14 @@ function PrivacyContent() {
         <p>When configured on the server, the app may use these external services:</p>
         <ul>
           <li>
-            <strong>Password reset email:</strong> if the operator configures SMTP, the selected
-            mail provider receives the account email address and the one-time reset token so it can
-            deliver the reset message. No mail provider is configured by this repository by
-            default.
+            <strong>Password reset email:</strong> when <code>BREVO_API_KEY</code> is set, the
+            server sends the account email address, sender address (<code>BREVO_FROM</code>, or{" "}
+            <code>SMTP_FROM</code> if unset), sender name (<code>BREVO_FROM_NAME</code>), and the
+            one-time reset token to <strong>Brevo</strong> over HTTPS (
+            <code>api.brevo.com/v3/smtp/email</code>). Otherwise, if SMTP is configured, the
+            configured SMTP provider receives the account email address and one-time reset token
+            over TLS (implicit TLS on port <code>465</code> or <code>STARTTLS</code> on other
+            ports). No mail provider is configured by this repository by default.
           </li>
           <li>
             <strong>Chat moderation:</strong> Chat text first runs through a local English and

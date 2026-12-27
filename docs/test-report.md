@@ -118,6 +118,32 @@ To run the live browser check, start Chrome with remote debugging enabled (`chro
 
 ---
 
+## Follow-up fixes & 3-run load test verification (post-`6c0f457`)
+
+### Local tests & build
+- `Set-Location backend; .\.venv\Scripts\python.exe -m pytest -q`: **PASS** — **`137 passed, 8 warnings`** in `200.68s` (`conftest.py` HTML stub updated with `<head><meta name="csp-nonce" content="" /></head>`; CSP assertion in `test_google_auth.py` untouched).
+- `Set-Location frontend; node --test tests/*.test.ts`: **PASS** — **`44 passed, 0 failed`**.
+- `Set-Location frontend; npm run build`: **PASS** — `tsc && vite build` (Vite `6.4.6`) completed in `2.85s` (`dist/index.html 0.73 kB`, `index-DvvFtG_F.css 38.77 kB`, `index-BbeIuMVp.js 214.35 kB`).
+
+### Docs updated for Brevo password reset
+- `ARCHITECTURE.md`: Updated diagram, mail-delivery description, and trade-offs to match `build_password_reset_mailer` (`BrevoMailer` over HTTPS `api.brevo.com/v3/smtp/email` when `BREVO_API_KEY` is set; `SMTPMailer` with `SMTP_SSL` on port `465` or `STARTTLS` otherwise).
+- `frontend/src/components/LegalPage.tsx`: Updated Privacy Policy sections 1 and 3 to match actual Brevo HTTPS API / SMTP fields sent.
+
+### Live 50-client load test — 3 clean no-deploy runs (`scripts/load_test.py`)
+
+| Run | Start `since` | Clients (err) | Missed / Dup / OOO | Clock offset (±uncert.) | Est delay p50 / p95 / max | Spread p95 / max | Reconnect | Max ball gap | Result |
+|---|---|---|---|---|---|---|---|---|---|
+| Run 1/3 (no deploy) | `72568` | 50 (0) | 0 / 0 / 0 | `-728.0 ms (±548.1 ms)` | `392.4 / 470.9 / 585.7 ms` | `93.9 / 208.6 ms` | PASS (0/0/0/0) | `2.86 s` (`seq=72571`) | **PASS** |
+| Run 2/3 (no deploy) | `72586` | 50 (0) | 0 / 0 / 0 | `-842.8 ms (±549.9 ms)` | `507.2 / 519.9 / 530.0 ms` | `29.5 / 39.5 ms` | PASS (0/0/0/0) | `2.26 s` (`seq=72589`) | **PASS** |
+| *(Invalidated: Render rolling deploy of `6c0f457`)* | `72603` | 50 (0) | 49 / 0 / 0 | `-653.8 ms (±550.6 ms)` | `348.1 / 425.6 / 426.1 ms` | `125.1 / 125.5 ms` | PASS (0/0/0/0) | `2.07 s` (`seq=72614`) | *Deploy overlap* |
+| Run 3/3 (clean, no deploy) | `72675` | 50 (0) | 0 / 0 / 0 | `-346.3 ms (±541.2 ms)` | `9.3 / 28.0 / 84.0 ms` | `37.5 / 93.4 ms` | PASS (0/0/0/0) | `2.44 s` (`seq=72677`) | **PASS** |
+
+- **Proof of deploy overlap in invalidated attempt:** DB had zero missing seqs (`[72603..72622]`), while `createdAt` timestamps interleaved between old instance phase (`*.600`) and new instance phase (`*.151`) from `seq=72604` to `seq=72611` (`72604` `.593`, `72605` `.313`, `72606` `.601`, `72607` `.174`, `72608` `.599`, `72609` `.109`, `72610` `.599`, `72611` `.151`, `72612` `.151`). With two overlapping processes sharing Postgres and an in-memory `WebSocketHub`, clients on the old instance missed a ball committed & broadcast by the new instance.
+- **Note on earlier `1856.3 ms` spread / `3.16 s` gap:** Did not reproduce in any of the 3 clean no-deploy runs (`Spread max` `39.5–208.6 ms`; `max_gap` `2.26–2.86 s`, all `< 3.0 s`). Because HTTP `Date` offset uncertainty is `±541–550 ms`, Runs 1 and 2 have upper delay uncertainty bounds slightly over 1 s (`1133.8 ms`, `1079.9 ms`), while Run 3's upper bound is `625.2 ms`.
+- **Per-connection / per-ball hotspots observed (no app code edited):** Each WS connect runs 2 DB queries in `get_match_balls_window` on a `5+5` pool; each ball runs `max(seq)`, `max(cycle)`, full-cycle read + `prefix_matches` check, insert, scoring, `derive_next_state` over the whole cycle, and 50× `send_json` calls (one per client).
+
+---
+
 ## Raw `scripts/load_test.py` output
 
 ```text

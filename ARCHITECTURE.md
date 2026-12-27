@@ -22,7 +22,7 @@ flowchart LR
   Summary["Innings-summary worker"]
   Ask["Ask engine"]
   LLM["LLM adapter<br/>Groq / Gemini"]
-  SMTP["Optional SMTP<br/>STARTTLS"]
+  Mail["Optional password-reset mail<br/>Brevo HTTPS API / SMTP"]
 
   Browser -->|"REST: auth, match, prediction, chat, Ask"| API
   Browser <-->|"/ws?matchId=demo&since=seq"| Hub
@@ -40,7 +40,7 @@ flowchart LR
   API --> Ask
   Ask -->|"intent classification only"| LLM
   Ask -->|"query stored balls; compute facts"| DB
-  API -->|"password reset message"| SMTP
+  API -->|"password reset message"| Mail
 ```
 
 ## Data model
@@ -96,19 +96,27 @@ Password recovery is a separate email-verification flow:
   to 10 per IP and 3 per normalized email per 15 minutes.
 - For a known account, the service generates a 32-byte random URL-safe token,
   stores only its SHA-256 hash, expires it after 30 minutes, and sends the raw
-  token via the configured SMTP transport. A new request invalidates earlier
+  token via the configured mail transport. A new request invalidates earlier
   reset tokens for that account.
 - `POST /api/auth/password-reset/confirm` claims an unexpired unused token with
   a conditional database update before replacing the bcrypt hash. That makes
   token consumption single-use under concurrent confirmation requests. Token
   attempts are limited to 10 per IP per 15 minutes.
-- SMTP delivery always uses STARTTLS. When SMTP is missing or sending fails,
-  the endpoint returns a service-unavailable response; it does not report that
-  an email was sent. SMTP credentials and reset tokens are not logged.
-- Email sending runs in a worker thread but there is no durable mail outbox or
-  retry worker. An SMTP failure removes the just-created reset token and returns
-  `503`; SMTP is checked before account lookup when it is unconfigured, so that
-  global configuration failure does not reveal whether an address exists.
+- Mailer selection (`build_password_reset_mailer`): when `BREVO_API_KEY` is set,
+  the server uses `BrevoMailer`, which sends a `POST` request to
+  `https://api.brevo.com/v3/smtp/email` over HTTPS (port 443) with the key in
+  the `api-key` header and the sender parsed from `BREVO_FROM` (falling back to
+  `SMTP_FROM`) and `BREVO_FROM_NAME`. When `BREVO_API_KEY` is unset, it uses
+  `SMTPMailer` with `SMTP_SSL` (implicit TLS) on port `465` and `STARTTLS` on
+  other ports.
+- When the active mailer is missing required settings or sending fails, the
+  endpoint logs only missing setting names or the exception class name (never
+  credentials or reset tokens) and returns HTTP `503`; it does not report that
+  an email was sent.
+- Email sending runs in a worker thread (`asyncio.to_thread`) with no durable
+  mail outbox or retry worker. A delivery failure removes the just-created
+  reset token and returns `503`; configuration is checked before account
+  lookup so unconfigured mail does not reveal whether an address exists.
 
 The access JWTs are stateless. A password reset does not revoke already issued
 JWTs; they remain usable until their configured expiry (`JWT_EXPIRE_MINUTES`,
@@ -151,9 +159,9 @@ JWTs; they remain usable until their configured expiry (`JWT_EXPIRE_MINUTES`,
 - Rate-limit state and the WebSocket hub are process-local. A restart clears
   them. The React service worker caches the app shell and a client-side score
   snapshot; it deliberately does not cache API responses or WebSocket traffic.
-- Password-reset delivery depends on configured SMTP. No SMTP provider is
-  configured by the repository, and real delivery must be separately enabled
-  and verified.
+- Password-reset delivery depends on configured Brevo HTTPS API or SMTP
+  settings. No mail provider credentials are committed to the repository, and
+  outbound delivery depends on the operator's deployment environment.
 
 ## What breaks first at 100,000 fans
 

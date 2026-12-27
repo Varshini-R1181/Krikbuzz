@@ -13,7 +13,11 @@ def test_settings(tmp_path: Path) -> Settings:
     dist_dir = tmp_path / "dist"
     assets_dir = dist_dir / "assets"
     assets_dir.mkdir(parents=True)
-    (dist_dir / "index.html").write_text("<html><body>Krikbuzz Test SPA</body></html>", encoding="utf-8")
+    (dist_dir / "index.html").write_text(
+        '<html><head><meta name="csp-nonce" content="" /></head>'
+        "<body>Krikbuzz Test SPA</body></html>",
+        encoding="utf-8",
+    )
     (assets_dir / "app.js").write_text("console.log('ok');", encoding="utf-8")
     (tmp_path / "secret.txt").write_text("top-secret", encoding="utf-8")
 
