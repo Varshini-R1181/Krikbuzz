@@ -15,7 +15,6 @@ import {
   applyTheme,
   getInitialTheme,
   getThemeToggleLabel,
-  readThemePreference,
   saveThemePreference,
   type Theme,
 } from "./lib/theme";
@@ -102,9 +101,6 @@ export default function App() {
     typeof window !== "undefined" ? resolveRoute(window.location.pathname) : "match"
   );
   const [theme, setTheme] = useState<Theme>(() => getInitialTheme());
-  const [hasExplicitTheme, setHasExplicitTheme] = useState(
-    () => readThemePreference() !== null
-  );
 
   useEffect(() => {
     const onPopState = () => {
@@ -113,15 +109,6 @@ export default function App() {
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
-
-  useEffect(() => {
-    const preference = window.matchMedia("(prefers-color-scheme: dark)");
-    const updateFromSystem = (event: MediaQueryListEvent) => {
-      if (!hasExplicitTheme) setTheme(event.matches ? "dark" : "light");
-    };
-    preference.addEventListener("change", updateFromSystem);
-    return () => preference.removeEventListener("change", updateFromSystem);
-  }, [hasExplicitTheme]);
 
   useEffect(() => {
     applyTheme(theme);
@@ -144,7 +131,6 @@ export default function App() {
     const nextTheme = theme === "dark" ? "light" : "dark";
     applyTheme(nextTheme);
     setTheme(nextTheme);
-    setHasExplicitTheme(true);
     saveThemePreference(nextTheme);
   }, [theme]);
 

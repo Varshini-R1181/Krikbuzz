@@ -43,8 +43,8 @@ export function saveThemePreference(
   }
 }
 
-export function resolveTheme(preference: Theme | null, prefersDark: boolean): Theme {
-  return preference ?? (prefersDark ? "dark" : "light");
+export function resolveTheme(preference: Theme | null): Theme {
+  return preference ?? "dark";
 }
 
 export function getThemeToggleLabel(theme: Theme): string {
@@ -54,15 +54,11 @@ export function getThemeToggleLabel(theme: Theme): string {
 export function getInitialTheme(
   root: ThemeRoot | null = typeof document === "undefined" ? null : document.documentElement,
   storage: ThemeStorage | null = getBrowserStorage(),
-  prefersDark =
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-color-scheme: dark)").matches,
 ): Theme {
   if (root?.dataset.theme === "dark" || root?.dataset.theme === "light") {
     return root.dataset.theme;
   }
-  return resolveTheme(readThemePreference(storage), prefersDark);
+  return resolveTheme(readThemePreference(storage));
 }
 
 export function applyTheme(theme: Theme, root: ThemeRoot | null = typeof document === "undefined" ? null : document.documentElement): void {
