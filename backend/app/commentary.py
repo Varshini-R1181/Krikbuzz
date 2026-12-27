@@ -181,6 +181,38 @@ def _mentions_ball_player(text: str, ball: dict[str, Any]) -> bool:
     return False
 
 
+def _matches_ball_outcome(
+    line: str,
+    lowered: str,
+    runs_bat: int,
+    extra_type: Any,
+    wicket_type: Any,
+) -> bool:
+    if wicket_type:
+        if not _WICKET_POSITIVE_RE.search(line):
+            return False
+    elif _WICKET_FALSE_RE.search(line):
+        return False
+
+    if extra_type == "wide":
+        return "wide" in lowered
+    if extra_type == "noball":
+        return any(tok in lowered for tok in ("no-ball", "no ball", "noball", "free hit"))
+    if extra_type == "bye":
+        return "bye" in lowered and "leg-bye" not in lowered and "leg bye" not in lowered
+    if extra_type == "legbye":
+        return any(tok in lowered for tok in ("leg-bye", "leg bye", "legbye"))
+    if wicket_type:
+        return True
+    if runs_bat == 6:
+        return any(tok in lowered for tok in ("six", "6", "maximum", "over the ropes"))
+    if runs_bat == 4:
+        return any(tok in lowered for tok in ("four", "4", "boundary", "fence"))
+    if runs_bat == 0 and _BOUNDARY_FALSE_RE.search(line):
+        return False
+    return True
+
+
 def validate_commentary_line(text: str, ball: dict[str, Any]) -> bool:
     """Verify a generated commentary line accurately matches its delivery."""
     if not text or not isinstance(text, str):
@@ -191,42 +223,13 @@ def validate_commentary_line(text: str, ball: dict[str, Any]) -> bool:
     if has_ungrounded_numbers(line, ball) or has_ungrounded_number_words_or_milestones(line, ball):
         return False
 
-    lowered = line.lower()
     runs_bat = int(ball.get("runsBat", ball.get("runs_bat", 0)))
     extra_type = ball.get("extraType", ball.get("extra_type"))
     wicket_type = ball.get("wicketType", ball.get("wicket_type"))
 
-    if wicket_type:
-        if not _WICKET_POSITIVE_RE.search(line):
-            return False
-    else:
-        if _WICKET_FALSE_RE.search(line):
-            return False
-
-    if extra_type == "wide":
-        if "wide" not in lowered:
-            return False
-    elif extra_type == "noball":
-        if not any(tok in lowered for tok in ("no-ball", "no ball", "noball", "free hit")):
-            return False
-    elif extra_type == "bye":
-        if "bye" not in lowered or "leg-bye" in lowered or "leg bye" in lowered:
-            return False
-    elif extra_type == "legbye":
-        if not any(tok in lowered for tok in ("leg-bye", "leg bye", "legbye")):
-            return False
-    elif not wicket_type:
-        if runs_bat == 6 and not any(tok in lowered for tok in ("six", "6", "maximum", "over the ropes")):
-            return False
-        if runs_bat == 4 and not any(tok in lowered for tok in ("four", "4", "boundary", "fence")):
-            return False
-        if runs_bat == 0 and _BOUNDARY_FALSE_RE.search(line):
-            return False
-
-    if not _mentions_ball_player(line, ball):
+    if not _matches_ball_outcome(line, line.lower(), runs_bat, extra_type, wicket_type):
         return False
-
-    return True
+    return _mentions_ball_player(line, ball)
 
 
 def ball_signature(ball: dict[str, Any]) -> str:
@@ -293,13 +296,11 @@ class CommentaryWorker:
                 "source": "template",
             }
             self.hub.broadcast(match_id, event)
-            try:
+            with contextlib.suppress(RuntimeError):
                 loop = asyncio.get_running_loop()
                 loop.create_task(
                     self._persist_commentary(seq, text, "template", ball_payload)
                 )
-            except RuntimeError:
-                pass
 
     async def _persist_commentary(
         self, seq: int, text: str, source: str, ball: dict[str, Any]

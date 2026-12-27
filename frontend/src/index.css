@@ -526,19 +526,33 @@ main:focus-visible {
 }
 
 .innings-progress {
+  display: block;
+  width: 100%;
   height: 3px;
   overflow: hidden;
   margin-top: 0.7rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--progress-track);
+  color: var(--accent-edge);
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.innings-progress::-webkit-progress-bar {
   border-radius: 999px;
   background: var(--progress-track);
 }
 
-.innings-progress span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
+.innings-progress::-webkit-progress-value {
+  border-radius: 999px;
   background: var(--accent-edge);
   transition: width 250ms ease-out;
+}
+
+.innings-progress::-moz-progress-bar {
+  border-radius: 999px;
+  background: var(--accent-edge);
 }
 
 .result-banner {

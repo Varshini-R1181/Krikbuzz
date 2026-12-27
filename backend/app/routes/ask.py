@@ -6,9 +6,9 @@ from sqlalchemy import func, select
 from app.ask import ask_the_match
 from app.auth import decode_access_token
 from app.commentary import get_recent_commentary
-from app.cricket import TEAMS_BY_MATCH
 from app.models import Ball, User
 from app.rate_limit import read_client_ip
+from app.routes import ensure_match_exists
 from app.summaries import list_innings_summaries
 
 router = APIRouter(prefix="/api/matches", tags=["ai"])
@@ -28,14 +28,6 @@ class AskRequest(BaseModel):
         if len(cleaned) > MAX_QUESTION_LENGTH:
             raise ValueError(f"Question must be at most {MAX_QUESTION_LENGTH} characters.")
         return cleaned
-
-
-def _ensure_match_exists(match_id: str) -> None:
-    if match_id not in TEAMS_BY_MATCH:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Match '{match_id}' not found.",
-        )
 
 
 def _read_client_ip(request: Request) -> str:
@@ -70,7 +62,7 @@ async def _client_rate_key(request: Request, match_id: str) -> str:
 
 @router.post("/{match_id}/ask")
 async def ask_match(match_id: str, body: AskRequest, request: Request) -> dict:
-    _ensure_match_exists(match_id)
+    ensure_match_exists(match_id)
 
     limiter = request.app.state.ask_rate_limiter
     rate_key = await _client_rate_key(request, match_id)
@@ -107,7 +99,7 @@ async def list_commentary(
     request: Request,
     limit: int = Query(default=180, ge=1, le=250),
 ) -> dict:
-    _ensure_match_exists(match_id)
+    ensure_match_exists(match_id)
     items = await get_recent_commentary(request.app.state.session_factory, limit=limit)
     return {"commentary": items}
 
@@ -118,7 +110,7 @@ async def list_summaries(
     request: Request,
     limit: int = Query(default=24, ge=1, le=50),
 ) -> dict:
-    _ensure_match_exists(match_id)
+    ensure_match_exists(match_id)
     items = await list_innings_summaries(
         request.app.state.session_factory, match_id, limit=limit
     )

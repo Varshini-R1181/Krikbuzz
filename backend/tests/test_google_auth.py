@@ -59,9 +59,20 @@ async def test_auth_config_and_csp_when_enabled(google_client):
 
     csp = res.headers.get("content-security-policy") or ""
     assert "script-src 'self' https://accounts.google.com/gsi/client" in csp
-    assert "style-src 'self' https://accounts.google.com/gsi/style" in csp
+    assert "style-src 'self' https://accounts.google.com/gsi/style 'nonce-" in csp
+    assert "'unsafe-inline'" not in csp
     assert "connect-src 'self' ws: wss: https://accounts.google.com/gsi/" in csp
     assert "frame-src https://accounts.google.com/gsi/" in csp
+
+    page = await google_client.get("/")
+    assert page.status_code == 200
+    page_csp = page.headers.get("content-security-policy") or ""
+    assert "style-src 'self' https://accounts.google.com/gsi/style 'nonce-" in page_csp
+    assert "'unsafe-inline'" not in page_csp
+    marker = "'nonce-"
+    nonce = page_csp.split(marker, 1)[1].split("'", 1)[0]
+    assert nonce
+    assert f'<meta name="csp-nonce" content="{nonce}" />' in page.text
 
 
 async def test_google_login_creates_fan_and_reuses_account(google_client, monkeypatch):

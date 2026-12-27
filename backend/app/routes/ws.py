@@ -1,9 +1,12 @@
+import logging
+
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.cricket import TEAMS_BY_MATCH
 from app.rate_limit import SlidingWindowRateLimiter, read_client_ip
 from app.simulator import get_match_balls_window
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["ws"])
 
 MAX_WS_PER_IP = 100  # Allows 50+ test clients from one IP while stopping floods.
@@ -76,7 +79,8 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 data = await websocket.receive_text()
             except WebSocketDisconnect:
                 break
-            except Exception:
+            except Exception as exc:
+                logger.debug("WebSocket receive loop ended for %s (%s)", match_id, type(exc).__name__)
                 break
 
             if len(data) > MAX_WS_INBOUND_CHARS:

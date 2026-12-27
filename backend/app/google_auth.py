@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import time
 from typing import Any
 
@@ -10,13 +9,10 @@ from google.auth.exceptions import GoogleAuthError
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token
 
+from app.schemas import UNSAFE_HTML_PATTERN
+
 ALLOWED_GOOGLE_ISSUERS = frozenset({"accounts.google.com", "https://accounts.google.com"})
 GOOGLE_PW_PREFIX = "google:"
-
-_UNSAFE_NAME_HTML_RE = re.compile(
-    r"<\s*/?\s*(?:script|iframe|object|embed|svg|img|style|link|meta)\b|javascript\s*:|\bon\w+\s*=",
-    re.IGNORECASE,
-)
 
 
 class GoogleTokenError(ValueError):
@@ -33,11 +29,11 @@ def is_google_account(pw_hash: str) -> bool:
 
 def _sanitize_display_name(raw_name: Any, email: str) -> str:
     candidate = str(raw_name).strip() if isinstance(raw_name, str) else ""
-    if candidate and not _UNSAFE_NAME_HTML_RE.search(candidate):
+    if candidate and not UNSAFE_HTML_PATTERN.search(candidate):
         return candidate[:120]
 
     local_part = email.split("@", 1)[0].strip()
-    if local_part and not _UNSAFE_NAME_HTML_RE.search(local_part):
+    if local_part and not UNSAFE_HTML_PATTERN.search(local_part):
         return local_part[:120]
     return "Fan"
 

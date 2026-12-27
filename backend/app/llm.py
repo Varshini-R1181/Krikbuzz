@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timezone
@@ -78,9 +77,7 @@ class ProviderBudget:
             return False
         rpm = self.rpm_limits.get(provider, 0)
         window = self._prune_rpm(provider)
-        if len(window) >= rpm:
-            return False
-        return True
+        return len(window) < rpm
 
     def consume(self, provider: str, task: str) -> bool:
         if not self.can_use(provider, task):
@@ -191,8 +188,11 @@ class LLMClient:
                 )
                 if reply:
                     return reply
-            except (_RateLimitedError, asyncio.TimeoutError, Exception) as exc:
+            except (_RateLimitedError, TimeoutError) as exc:
                 logger.warning("LLM %s failed for task %s: %s", provider, task, exc)
+                continue
+            except Exception as exc:
+                logger.warning("LLM %s error for task %s: %s", provider, task, exc)
                 continue
         return None
 
@@ -228,7 +228,10 @@ class LLMClient:
             except _RateLimitedError:
                 logger.warning("Moderation %s returned 429; trying fallback", provider)
                 continue
-            except (asyncio.TimeoutError, Exception) as exc:
+            except TimeoutError:
+                logger.warning("Moderation %s timed out; trying fallback", provider)
+                continue
+            except Exception as exc:
                 logger.warning("Moderation %s failed (%s); trying fallback", provider, exc)
                 continue
 
@@ -281,7 +284,10 @@ class LLMClient:
             except _RateLimitedError:
                 logger.warning("Ask %s returned 429; trying fallback", provider)
                 continue
-            except (asyncio.TimeoutError, Exception) as exc:
+            except TimeoutError:
+                logger.warning("Ask %s timed out; trying fallback", provider)
+                continue
+            except Exception as exc:
                 logger.warning("Ask %s failed (%s); trying fallback", provider, exc)
                 continue
 
@@ -336,7 +342,10 @@ class LLMClient:
                 ),
                 timeout=timeout_seconds,
             )
-        except (_RateLimitedError, asyncio.TimeoutError, Exception) as exc:
+        except (_RateLimitedError, TimeoutError) as exc:
+            logger.warning("Gemini batch commentary unavailable: %s", exc)
+            return {}
+        except Exception as exc:
             logger.warning("Gemini batch commentary failed: %s", exc)
             return {}
 
@@ -380,7 +389,10 @@ class LLMClient:
                 ),
                 timeout=timeout_seconds,
             )
-        except (_RateLimitedError, asyncio.TimeoutError, Exception) as exc:
+        except (_RateLimitedError, TimeoutError) as exc:
+            logger.warning("Gemini innings summary unavailable: %s", exc)
+            return None
+        except Exception as exc:
             logger.warning("Gemini innings summary failed: %s", exc)
             return None
 
@@ -451,15 +463,23 @@ class LLMClient:
         return text or None
 
 
-def _parse_intent_json(reply: str | None) -> dict[str, str | None] | None:
+def _extract_json_block(reply: str | None, open_char: str, close_char: str) -> Any | None:
+    """Extract and parse a JSON object or array without regex backtracking."""
     if not reply:
         return None
-    match = re.search(r"\{.*\}", reply, re.DOTALL)
-    if not match:
+    start = reply.find(open_char)
+    end = reply.rfind(close_char)
+    if start == -1 or end <= start:
         return None
     try:
-        parsed = json.loads(match.group(0))
+        return json.loads(reply[start : end + 1])
     except json.JSONDecodeError:
+        return None
+
+
+def _parse_intent_json(reply: str | None) -> dict[str, str | None] | None:
+    parsed = _extract_json_block(reply, "{", "}")
+    if not isinstance(parsed, dict):
         return None
     intent = str(parsed.get("intent", "unknown")).strip().lower()
     if intent not in ALLOWED_ASK_INTENTS:
@@ -470,15 +490,7 @@ def _parse_intent_json(reply: str | None) -> dict[str, str | None] | None:
 
 
 def _parse_commentary_batch_json(reply: str | None) -> dict[int, str]:
-    if not reply:
-        return {}
-    match = re.search(r"\[.*\]", reply, re.DOTALL)
-    if not match:
-        return {}
-    try:
-        parsed = json.loads(match.group(0))
-    except json.JSONDecodeError:
-        return {}
+    parsed = _extract_json_block(reply, "[", "]")
     if not isinstance(parsed, list):
         return {}
     lines: dict[int, str] = {}
@@ -493,15 +505,7 @@ def _parse_commentary_batch_json(reply: str | None) -> dict[int, str]:
 
 
 def _parse_summary_json(reply: str | None) -> dict[str, Any] | None:
-    if not reply:
-        return None
-    match = re.search(r"\{.*\}", reply, re.DOTALL)
-    if not match:
-        return None
-    try:
-        parsed = json.loads(match.group(0))
-    except json.JSONDecodeError:
-        return None
+    parsed = _extract_json_block(reply, "{", "}")
     if not isinstance(parsed, dict):
         return None
     headline = parsed.get("headline")

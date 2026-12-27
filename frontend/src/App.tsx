@@ -679,6 +679,7 @@ function MatchApp({ onNavigate, theme, onToggleTheme }: MatchAppProps) {
     loadLeaderboard,
     loadMatch,
     loadSummaries,
+    persistSnapshot,
     upsertSummary,
   ]);
 
@@ -851,11 +852,10 @@ function MatchApp({ onNavigate, theme, onToggleTheme }: MatchAppProps) {
             aria-hidden={compactNavigation && !sidebarOpen}
           >
             <div className="sidebar-heading">
-              {compactNavigation ? (
-                <span className="sidebar-title">MATCH SECTIONS</span>
-              ) : !sidebarCollapsed ? (
+              {compactNavigation && <span className="sidebar-title">MATCH SECTIONS</span>}
+              {!compactNavigation && !sidebarCollapsed && (
                 <span className="sidebar-title">MATCH CENTRE</span>
-              ) : null}
+              )}
               {compactNavigation ? (
                 <button
                   type="button"
@@ -976,7 +976,7 @@ function MatchApp({ onNavigate, theme, onToggleTheme }: MatchAppProps) {
             {catchUp.keyMoments.length > 0 && (
               <ul className="catchup-moments">
                 {catchUp.keyMoments.map((moment, idx) => (
-                  <li key={idx}>{moment}</li>
+                  <li key={`${catchUp.fromSeq}-${idx}-${moment}`}>{moment}</li>
                 ))}
               </ul>
             )}

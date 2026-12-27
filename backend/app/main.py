@@ -1,8 +1,10 @@
 from contextlib import asynccontextmanager
+import html
 from pathlib import Path
+import secrets
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -132,39 +134,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Security headers compatible with WebSockets, PWA service worker, and Web Speech API.
     # Only allow Google Identity Services origins when GOOGLE_CLIENT_ID is configured.
     # No permissive CORS middleware is registered (same-origin by default).
-    if cfg.google_client_id:
-        script_src = "'self' https://accounts.google.com/gsi/client"
-        style_src = "'self' https://accounts.google.com/gsi/style"
-        connect_src = "'self' ws: wss: https://accounts.google.com/gsi/"
-        frame_src = "https://accounts.google.com/gsi/"
-    else:
-        script_src = "'self'"
-        style_src = "'self'"
-        connect_src = "'self' ws: wss:"
-        frame_src = "'none'"
+    def _build_csp(style_nonce: str | None = None) -> str:
+        if cfg.google_client_id:
+            script_src = "'self' https://accounts.google.com/gsi/client"
+            style_src = "'self' https://accounts.google.com/gsi/style"
+            if style_nonce:
+                style_src = f"{style_src} 'nonce-{style_nonce}'"
+            connect_src = "'self' ws: wss: https://accounts.google.com/gsi/"
+            frame_src = "https://accounts.google.com/gsi/"
+        else:
+            script_src = "'self'"
+            style_src = "'self'"
+            connect_src = "'self' ws: wss:"
+            frame_src = "'none'"
 
-    csp_policy = (
-        "default-src 'self'; "
-        f"script-src {script_src}; "
-        f"style-src {style_src}; "
-        "img-src 'self' data:; "
-        f"connect-src {connect_src}; "
-        f"frame-src {frame_src}; "
-        "manifest-src 'self'; "
-        "worker-src 'self'; "
-        "frame-ancestors 'none'; "
-        "base-uri 'self'; "
-        "form-action 'self'"
-    )
+        return (
+            "default-src 'self'; "
+            f"script-src {script_src}; "
+            f"style-src {style_src}; "
+            "img-src 'self' data:; "
+            f"connect-src {connect_src}; "
+            f"frame-src {frame_src}; "
+            "manifest-src 'self'; "
+            "worker-src 'self'; "
+            "frame-ancestors 'none'; "
+            "base-uri 'self'; "
+            "form-action 'self'"
+        )
 
     @app.middleware("http")
     async def add_security_headers(request: Request, call_next):
+        csp_nonce = secrets.token_urlsafe(16) if cfg.google_client_id else None
+        request.state.csp_nonce = csp_nonce
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Permissions-Policy"] = "microphone=(self), geolocation=(), camera=()"
-        response.headers["Content-Security-Policy"] = csp_policy
+        response.headers["Content-Security-Policy"] = _build_csp(csp_nonce)
         if cfg.env == "production" or request.headers.get("x-forwarded-proto") == "https":
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         return response
@@ -180,7 +187,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     dist_dir = cfg.frontend_dist_dir.resolve()
 
     @app.get("/{full_path:path}", include_in_schema=False)
-    async def serve_spa(full_path: str):
+    async def serve_spa(full_path: str, request: Request):
         # Never swallow unknown API or WebSocket routes with index.html.
         if full_path == "api" or full_path.startswith("api/") or full_path == "ws":
             raise HTTPException(status_code=404, detail="Not found")
@@ -189,12 +196,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not index_file.is_file():
             raise HTTPException(status_code=404, detail="Frontend build not found")
 
-        if full_path:
+        if full_path and full_path != "index.html":
             candidate = (dist_dir / full_path).resolve()
             if _is_within_dir(candidate, dist_dir) and candidate.is_file():
-                # Ensure browsers always check for a new service worker / app shell deploy.
-                headers = {"Cache-Control": "no-cache"} if full_path in {"sw.js", "index.html"} else None
+                # Ensure browsers always check for a new service worker deploy.
+                headers = {"Cache-Control": "no-cache"} if full_path == "sw.js" else None
                 return FileResponse(candidate, headers=headers)
+
+        csp_nonce = getattr(request.state, "csp_nonce", None)
+        if csp_nonce:
+            safe_nonce = html.escape(csp_nonce, quote=True)
+            index_html = index_file.read_text(encoding="utf-8")
+            placeholder = '<meta name="csp-nonce" content="" />'
+            meta_tag = f'<meta name="csp-nonce" content="{safe_nonce}" />'
+            if placeholder in index_html:
+                index_html = index_html.replace(placeholder, meta_tag, 1)
+            elif "</head>" in index_html:
+                index_html = index_html.replace("</head>", f"    {meta_tag}\n  </head>", 1)
+            return HTMLResponse(index_html, headers={"Cache-Control": "no-cache"})
 
         return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
 

@@ -99,8 +99,8 @@ export default function FeedTab({
         </div>
         <h3 className="summary-headline">{summary.headline}</h3>
         <ul className="summary-highlights">
-          {summary.highlights.map((item, idx) => (
-            <li key={idx}>{item}</li>
+          {summary.highlights.map((item) => (
+            <li key={`${summary.cycle}-${summary.innings}-${item}`}>{item}</li>
           ))}
         </ul>
       </article>

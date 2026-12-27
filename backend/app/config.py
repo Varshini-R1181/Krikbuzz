@@ -10,6 +10,10 @@ load_dotenv(ROOT_DIR / ".env")
 load_dotenv(ROOT_DIR / "backend" / ".env")
 
 
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
+
+
 @dataclass(frozen=True)
 class Settings:
     env: str
@@ -26,9 +30,9 @@ class Settings:
     ws_send_timeout_seconds: float = 2.0
     llm_provider: str = ""
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_model: str = DEFAULT_GEMINI_MODEL
     groq_api_key: str = ""
-    groq_model: str = "openai/gpt-oss-20b"
+    groq_model: str = DEFAULT_GROQ_MODEL
     llm_daily_cap: int = 90
     groq_daily_cap_ask: int = 200
     groq_daily_cap_moderation: int = 300
@@ -82,9 +86,9 @@ def load_settings() -> Settings:
     ws_send_timeout_seconds = float(os.getenv("WS_SEND_TIMEOUT_SECONDS", "2.0"))
     llm_provider = os.getenv("LLM_PROVIDER", "").strip().lower()
     gemini_api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+    gemini_model = os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
     groq_api_key = os.getenv("GROQ_API_KEY", "").strip()
-    groq_model = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b").strip() or "openai/gpt-oss-20b"
+    groq_model = os.getenv("GROQ_MODEL", DEFAULT_GROQ_MODEL).strip() or DEFAULT_GROQ_MODEL
     llm_daily_cap = int(os.getenv("LLM_DAILY_CAP", "90"))
     groq_daily_cap_ask = int(os.getenv("GROQ_DAILY_CAP_ASK", str(llm_daily_cap)))
     groq_daily_cap_moderation = int(os.getenv("GROQ_DAILY_CAP_MODERATION", "300"))

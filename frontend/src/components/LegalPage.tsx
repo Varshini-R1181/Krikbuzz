@@ -183,7 +183,7 @@ function PrivacyContent() {
             scoreboard remains readable offline.
           </li>
           <li>
-            <strong>Service Worker cache (<code>krikbuzz-shell-v4</code>):</strong> same-origin{" "}
+            <strong>Service Worker cache (<code>krikbuzz-shell-v6</code>):</strong> same-origin{" "}
             <code>GET</code> app-shell files (<code>index.html</code>, web manifest, icons, and
             built JS/CSS files) so the app loads offline. It never caches <code>/api/*</code>{" "}
             (auth, chat, predictions, ask, matches), <code>/ws</code>, <code>/sw.js</code>, or any{" "}

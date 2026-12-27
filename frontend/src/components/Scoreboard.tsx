@@ -108,16 +108,12 @@ export default function Scoreboard({
             </p>
           )}
 
-          <div
+          <progress
             className="innings-progress"
-            role="progressbar"
             aria-label="Innings progress"
-            aria-valuemin={0}
-            aria-valuemax={120}
-            aria-valuenow={Math.min(120, scorecard.legalBalls)}
-          >
-            <span style={{ width: `${Math.min(100, (scorecard.legalBalls / 120) * 100)}%` }} />
-          </div>
+            max={120}
+            value={Math.min(120, scorecard.legalBalls)}
+          />
 
           {scorecard.result && (
             <p className="result-banner">{scorecard.result}</p>

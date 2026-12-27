@@ -40,6 +40,12 @@ export default function PredictTab({
     ? `${openWindow.cycle}-${openWindow.innings}-${openWindow.over}`
     : null;
   const alreadySubmittedThisWindow = windowKey !== null && lastPickedKey === windowKey;
+  let submitLabel = `Lock in ${selected}`;
+  if (submitting) {
+    submitLabel = "Submitting...";
+  } else if (alreadySubmittedThisWindow) {
+    submitLabel = "Prediction submitted";
+  }
 
   async function handleSubmit() {
     if (!openWindow || !token) return;
@@ -145,11 +151,7 @@ export default function PredictTab({
           disabled={submitting || !openWindow || alreadySubmittedThisWindow}
           onClick={handleSubmit}
         >
-          {submitting
-            ? "Submitting..."
-            : alreadySubmittedThisWindow
-            ? "Prediction submitted"
-            : `Lock in ${selected}`}
+          {submitLabel}
         </button>
       )}
 

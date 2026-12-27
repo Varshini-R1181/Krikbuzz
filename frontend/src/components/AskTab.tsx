@@ -63,7 +63,8 @@ export default function AskTab({ matchId, token, onJumpToBall }: AskTabProps) {
   const [asking, setAsking] = useState(false);
   const [listening, setListening] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [history, setHistory] = useState<{ question: string; response: AskResponse }[]>([]);
+  const [history, setHistory] = useState<{ id: number; question: string; response: AskResponse }[]>([]);
+  const nextHistoryIdRef = useRef(1);
   const [announcement, setAnnouncement] = useState<{ id: number; text: string } | null>(null);
   const [proofExpanded, setProofExpanded] = useState(false);
   const [missingBallSeq, setMissingBallSeq] = useState<number | null>(null);
@@ -146,12 +147,13 @@ export default function AskTab({ matchId, token, onJumpToBall }: AskTabProps) {
         id: (previous?.id ?? 0) + 1,
         text: response.answer,
       }));
+      const entryId = nextHistoryIdRef.current++;
       setHistory((prev) => {
         const clearedPrev = prev.map((item) => ({
           ...item,
           response: { ...item.response, proof: undefined },
         }));
-        return [{ question: cleaned, response }, ...clearedPrev].slice(0, 10);
+        return [{ id: entryId, question: cleaned, response }, ...clearedPrev].slice(0, 10);
       });
       setQuestion("");
     } catch (err) {
@@ -276,7 +278,7 @@ export default function AskTab({ matchId, token, onJumpToBall }: AskTabProps) {
             const capNotice = proof ? formatProofCapNotice(proof) : null;
             const panelId = `proof-panel-${idx}`;
             return (
-              <article key={`${idx}-${entry.question}`} className="ask-card">
+              <article key={entry.id} className="ask-card">
                 <p className="ask-q">{entry.question}</p>
                 {idx > 0 && <p className="ask-a">{entry.response.answer}</p>}
                 {proof && proof.balls.length > 0 && (

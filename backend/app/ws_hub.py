@@ -70,7 +70,7 @@ class WebSocketHub:
             return False
         try:
             await asyncio.wait_for(client.queue.put(message), timeout=self.send_timeout_seconds)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.warning("Disconnecting stalled client during replay for match %s", client.match_id)
             self.disconnect(client, reason="slow client during replay")
             return False

@@ -4,9 +4,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user, get_db
-from app.cricket import TEAMS_BY_MATCH
 from app.models import ChatMessage, User
 from app.moderation import MAX_CHAT_LENGTH, moderate_chat_message
+from app.routes import ensure_match_exists
 
 router = APIRouter(prefix="/api/matches", tags=["chat"])
 
@@ -23,14 +23,6 @@ class ChatRequest(BaseModel):
         if len(cleaned) > MAX_CHAT_LENGTH:
             raise ValueError(f"Message must be at most {MAX_CHAT_LENGTH} characters.")
         return cleaned
-
-
-def _ensure_match_exists(match_id: str) -> None:
-    if match_id not in TEAMS_BY_MATCH:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Match '{match_id}' not found.",
-        )
 
 
 def _serialize_chat(msg: ChatMessage, user_name: str, include_type: bool = False) -> dict:
@@ -54,7 +46,7 @@ async def list_chat(
     limit: int = Query(default=50, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    _ensure_match_exists(match_id)
+    ensure_match_exists(match_id)
     stmt = (
         select(ChatMessage, User.name)
         .join(User, User.id == ChatMessage.user_id)
@@ -77,7 +69,7 @@ async def post_chat(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    _ensure_match_exists(match_id)
+    ensure_match_exists(match_id)
 
     # Check rate limit BEFORE calling LLM moderation so floods can't burn LLM quota.
     limiter = request.app.state.chat_rate_limiter

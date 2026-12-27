@@ -7,6 +7,7 @@ import {
   GOOGLE_GSI_SCRIPT_URL,
   initializeGoogleOnce,
   isGoogleSignInEnabled,
+  readCspNonce,
   resetGoogleInitForTests,
   type GoogleAccountsId,
   type GoogleCredentialResponse,
@@ -61,4 +62,19 @@ test("initializeGoogleOnce runs initialize() only once and routes to the latest 
   clearGoogleCredentialHandler(secondHandler);
   capturedCallback?.({ credential: "tok-3" });
   assert.deepEqual(seen, ["second:tok-1", "second:tok-2"]);
+});
+
+test("readCspNonce extracts nonce from meta tag and returns null when empty", () => {
+  const withNonce = {
+    querySelector: (selector: string) =>
+      selector === 'meta[name="csp-nonce"]'
+        ? ({ getAttribute: () => " abc123nonce " } as Element)
+        : null,
+  };
+  const emptyNonce = {
+    querySelector: () => ({ getAttribute: () => "   " } as Element),
+  };
+  assert.equal(readCspNonce(withNonce), "abc123nonce");
+  assert.equal(readCspNonce(emptyNonce), null);
+  assert.equal(readCspNonce(null), null);
 });

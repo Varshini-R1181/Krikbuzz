@@ -282,6 +282,11 @@ class MatchSimulator:
         """Match delivery lock shared with predictions so lock checks are atomic."""
         return self._lock
 
+    @property
+    def pg_lock_key(self) -> int:
+        """Advisory lock key shared with predictions on PostgreSQL."""
+        return self._pg_lock_key
+
     async def initialize(self) -> None:
         """Resume sequence counter from max(seq) so seq never resets across restarts."""
         async with self._lock:
@@ -337,10 +342,8 @@ class MatchSimulator:
                     next_deadline = now
                 delay = next_deadline - now
                 if delay > 0:
-                    try:
+                    with contextlib.suppress(TimeoutError):
                         await asyncio.wait_for(self._stop_event.wait(), timeout=delay)
-                    except asyncio.TimeoutError:
-                        pass
         except asyncio.CancelledError:
             pass
 

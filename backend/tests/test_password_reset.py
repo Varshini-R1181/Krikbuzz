@@ -275,3 +275,64 @@ def test_smtp_mailer_uses_tls_and_fake_transport_without_logging_token(
     assert captured["login"] == ("test-user", "test-password")
     assert captured["message"]["To"] == "fan@example.test"
     assert token in captured["message"].get_content()
+
+
+def test_smtp_mailer_reports_missing_keys_without_values(test_settings):
+    mailer = SMTPMailer(
+        replace(
+            test_settings,
+            smtp_host="",
+            smtp_from="",
+            smtp_port=0,
+            smtp_username="only-user",
+            smtp_password="",
+        )
+    )
+    assert mailer.configured is False
+    issues = mailer.configuration_issues
+    assert "SMTP_HOST" in issues
+    assert "SMTP_FROM" in issues
+    assert "SMTP_PORT" in issues
+    assert "SMTP_USERNAME/SMTP_PASSWORD pair" in issues
+    assert "only-user" not in " ".join(issues)
+
+
+def test_smtp_mailer_uses_implicit_tls_on_port_465(test_settings, monkeypatch):
+    captured = {}
+
+    class FakeSMTPSSL:
+        def __init__(self, host, port, timeout, context):
+            captured["init"] = (host, port, timeout, context)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            return False
+
+        def ehlo(self):
+            captured["ehlo"] = captured.get("ehlo", 0) + 1
+
+        def login(self, username, password):
+            captured["login"] = (username, password)
+
+        def send_message(self, message):
+            captured["message"] = message
+
+    monkeypatch.setattr("app.mailer.smtplib.SMTP_SSL", FakeSMTPSSL)
+    settings = replace(
+        test_settings,
+        smtp_host="smtp.example.test",
+        smtp_port=465,
+        smtp_username="test-user",
+        smtp_password="test-password",
+        smtp_from="noreply@example.test",
+    )
+
+    SMTPMailer(settings).send_password_reset("fan@example.test", "one-time-ssl-token")
+
+    assert captured["init"][0] == "smtp.example.test"
+    assert captured["init"][1] == 465
+    assert captured["init"][3] is not None
+    assert captured["login"] == ("test-user", "test-password")
+    assert captured["message"]["To"] == "fan@example.test"

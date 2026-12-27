@@ -6,6 +6,7 @@ import asyncio
 import re
 
 from app.llm import LLMClient
+from app.schemas import UNSAFE_HTML_PATTERN
 
 MAX_CHAT_LENGTH = 500
 MODERATION_TIMEOUT_SECONDS = 2.0
@@ -58,16 +59,9 @@ _BLOCKLIST_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
-# Block active HTML/script vectors in untrusted chat input.
-_UNSAFE_HTML_PATTERN = re.compile(
-    r"<\s*/?\s*(?:script|iframe|object|embed|svg|img|style|link|meta)\b|javascript\s*:|\bon\w+\s*=",
-    re.IGNORECASE,
-)
-
-
 def check_local_safety(text: str) -> tuple[bool, str | None]:
     """Return (allowed, reason) using fast, deterministic local rules."""
-    if _UNSAFE_HTML_PATTERN.search(text):
+    if UNSAFE_HTML_PATTERN.search(text):
         return False, "Message contains disallowed HTML or script content."
 
     if _BLOCKLIST_PATTERN.search(text):
@@ -97,7 +91,9 @@ async def moderate_chat_message(
             llm_client.moderate_text(text, timeout_seconds=timeout_seconds),
             timeout=timeout_seconds,
         )
-    except (asyncio.TimeoutError, Exception):
+    except TimeoutError:
+        return True, None
+    except Exception:
         return True, None
 
     if llm_allowed is False:

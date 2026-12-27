@@ -27,7 +27,7 @@ REFUSAL_OUT_OF_SCOPE = (
 FAST_LOCAL_INTENTS = frozenset({"top_scorer", "score", "run_rate"})
 
 _INJECTION_OR_OFFTOPIC_RE = re.compile(
-    r"\b(?:ignore\b.*(?:rule|instruction|prompt)|system prompt|pretend|weather|rain|temperature|"
+    r"\b(?:ignore\b[^.!?\n]{0,80}(?:rule|instruction|prompt)|system prompt|pretend|weather|rain|temperature|"
     r"forecast|who will win|predict\b|bet\b|odds|stock|election|president|joke)\b",
     re.IGNORECASE,
 )
@@ -158,6 +158,291 @@ def _asks_about_bowling(question: str) -> bool:
     return bool(re.search(r"\b(?:bowl|bowled|bowling|wicket|wickets|economy|conced)\b", question, re.IGNORECASE))
 
 
+def _with_proof(result: dict[str, Any], proof: dict[str, Any] | None) -> dict[str, Any]:
+    if proof is not None:
+        result["proof"] = proof
+    return result
+
+
+def _answer_score(scorecard: dict[str, Any], inn: dict[str, Any], active_balls: list[Ball]) -> dict[str, Any]:
+    target_part = f" Target is {scorecard['target']}." if scorecard["target"] is not None else ""
+    proof = _build_proof(
+        f"{inn['runs']}/{inn['wickets']} in {inn['overs']} overs",
+        list(reversed(active_balls[-6:])),
+    )
+    return _with_proof(
+        {
+            "answer": (
+                f"{inn['battingTeam']} are {inn['runs']}/{inn['wickets']} "
+                f"after {inn['overs']} overs (run rate {inn['runRate']:.2f}).{target_part}"
+            ),
+            "evidence": [int(active_balls[-1].seq)],
+        },
+        proof,
+    )
+
+
+def _answer_run_rate(inn: dict[str, Any], active_balls: list[Ball]) -> dict[str, Any]:
+    latest_six = active_balls[-6:]
+    proof = _build_proof(
+        f"{inn['runRate']:.2f} rpo ({inn['runs']} runs in {inn['overs']} overs)",
+        list(reversed(latest_six)),
+    )
+    return _with_proof(
+        {
+            "answer": (
+                f"The current run rate is {inn['runRate']:.2f} "
+                f"({inn['runs']} runs in {inn['overs']} overs)."
+            ),
+            "evidence": [int(b.seq) for b in latest_six],
+        },
+        proof,
+    )
+
+
+def _answer_target(
+    scorecard: dict[str, Any],
+    cycle_balls: list[Ball],
+    active_balls: list[Ball],
+) -> dict[str, Any]:
+    if scorecard["target"] is None:
+        return {
+            "answer": "There is no target yet because the first innings is still in progress.",
+            "evidence": [int(active_balls[-1].seq)],
+        }
+    inn1 = scorecard["inningsList"][0]
+    inn2 = scorecard["inningsList"][1] if len(scorecard["inningsList"]) > 1 else None
+    inn1_balls = [b for b in cycle_balls if b.innings == 1]
+    proof = _build_proof(
+        f"Target {scorecard['target']} ({inn1['runs']}/{inn1['wickets']} in {inn1['overs']} overs)",
+        list(reversed(inn1_balls[-6:])),
+    )
+    if inn2 is not None:
+        needed = max(0, scorecard["target"] - inn2["runs"])
+        answer = (
+            f"The target is {scorecard['target']} (after {inn1['battingTeam']} scored "
+            f"{inn1['runs']}/{inn1['wickets']}). {inn2['battingTeam']} need {needed} more runs."
+        )
+        evidence = [int(b.seq) for b in inn1_balls][-3:] + (
+            [int(active_balls[-1].seq)] if inn2["legalBalls"] > 0 else []
+        )
+    else:
+        answer = f"The target is {scorecard['target']}."
+        evidence = [int(active_balls[-1].seq)]
+    return _with_proof({"answer": answer, "evidence": evidence}, proof)
+
+
+def _answer_top_scorer(scorecard: dict[str, Any], cycle_balls: list[Ball]) -> dict[str, Any]:
+    all_batters = [
+        (innings["innings"], b)
+        for innings in scorecard["inningsList"]
+        for b in innings["batting"]
+    ]
+    if not all_batters:
+        return {"answer": "No batting stats are available yet.", "evidence": []}
+    top_inn_num, top = max(all_batters, key=lambda pair: (pair[1]["runs"], -pair[1]["balls"]))
+    top_inn_balls = [b for b in cycle_balls if b.innings == top_inn_num]
+    balls_faced = [
+        b for b in top_inn_balls if b.striker == top["name"] and b.extra_type != "wide"
+    ]
+    evidence = [
+        int(b.seq)
+        for b in top_inn_balls
+        if b.striker == top["name"] and b.runs_bat > 0 and b.extra_type not in {"bye", "legbye"}
+    ] or [int(b.seq) for b in balls_faced][:5]
+    proof = _build_proof(
+        f"{top['runs']} {_plural(top['runs'], 'run')} from {top['balls']} {_plural(top['balls'], 'ball')}",
+        list(reversed(balls_faced)),
+    )
+    return _with_proof(
+        {
+            "answer": (
+                f"Top scorer is {top['name']} with {top['runs']} runs off "
+                f"{top['balls']} balls ({top['fours']} fours, {top['sixes']} sixes)."
+            ),
+            "evidence": evidence[-10:],
+        },
+        proof,
+    )
+
+
+def _answer_best_bowler(scorecard: dict[str, Any], cycle_balls: list[Ball]) -> dict[str, Any]:
+    all_bowlers = [
+        (innings["innings"], bw)
+        for innings in scorecard["inningsList"]
+        for bw in innings["bowling"]
+    ]
+    if not all_bowlers:
+        return {"answer": "No bowling stats are available yet.", "evidence": []}
+    best_inn_num, best = max(
+        all_bowlers, key=lambda pair: (pair[1]["wickets"], -pair[1]["runs"], pair[1]["legalBalls"])
+    )
+    bowler_inn_balls = [
+        b for b in cycle_balls if b.innings == best_inn_num and b.bowler == best["name"]
+    ]
+    evidence = [
+        int(b.seq)
+        for b in bowler_inn_balls
+        if b.wicket_type is not None and b.wicket_type != "run_out"
+    ] or [int(b.seq) for b in bowler_inn_balls][-6:]
+    proof = _build_proof(
+        f"{best['wickets']} {_plural(best['wickets'], 'wicket')}, {best['runs']} runs in {best['overs']} overs",
+        _bowling_proof_balls(bowler_inn_balls),
+    )
+    return _with_proof(
+        {
+            "answer": (
+                f"Best bowler is {best['name']} with {best['wickets']} "
+                f"{_plural(best['wickets'], 'wicket')} for {best['runs']} runs "
+                f"in {best['overs']} overs (economy {best['economy']:.2f})."
+            ),
+            "evidence": evidence[-10:],
+        },
+        proof,
+    )
+
+
+def _answer_partnership(scorecard: dict[str, Any], active_balls: list[Ball]) -> dict[str, Any]:
+    partnership_balls: list[Ball] = []
+    for b in reversed(active_balls):
+        if b.wicket_type is not None:
+            break
+        partnership_balls.append(b)
+    partnership_balls.reverse()
+    runs = sum(ball_total_runs(b) for b in partnership_balls)
+    legal_balls = sum(1 for b in partnership_balls if b.legal)
+    pair_label = f"{scorecard['striker']} & {scorecard['nonStriker']}"
+    proof = _build_proof(
+        f"{runs} {_plural(runs, 'run')} from {legal_balls} legal {_plural(legal_balls, 'ball')}",
+        list(reversed(partnership_balls)),
+    )
+    return _with_proof(
+        {
+            "answer": (
+                f"The current partnership ({pair_label}) is {runs} runs "
+                f"off {legal_balls} legal balls."
+            ),
+            "evidence": [int(b.seq) for b in partnership_balls[-10:]],
+        },
+        proof,
+    )
+
+
+def _answer_last_over(active_innings_num: int, active_balls: list[Ball]) -> dict[str, Any]:
+    latest_over = active_balls[-1].over
+    over_balls = [b for b in active_balls if b.over == latest_over]
+    runs = sum(ball_total_runs(b) for b in over_balls)
+    wkts = sum(1 for b in over_balls if b.wicket_type is not None)
+    labels = ", ".join(ball_label(b) for b in over_balls)
+    proof = _build_proof(
+        f"{runs} {_plural(runs, 'run')}, {wkts} {_plural(wkts, 'wicket')} from {len(over_balls)} {_plural(len(over_balls), 'delivery', 'deliveries')}",
+        list(reversed(over_balls)),
+    )
+    return _with_proof(
+        {
+            "answer": (
+                f"Innings {active_innings_num}, over {latest_over} ({over_balls[0].bowler}): "
+                f"{runs} runs, {wkts} {_plural(wkts, 'wicket')} [{labels}]."
+            ),
+            "evidence": [int(b.seq) for b in over_balls],
+        },
+        proof,
+    )
+
+
+def _answer_player_stats(
+    player_name: str | None,
+    match_id: str,
+    scorecard: dict[str, Any],
+    cycle_balls: list[Ball],
+    prefer_bowling: bool,
+) -> dict[str, Any]:
+    if not player_name:
+        return {
+            "answer": "Please mention a player name from the current match to look up stats.",
+            "evidence": [],
+        }
+    matched = _match_player_in_text(player_name, _known_players(match_id, cycle_balls))
+    if not matched:
+        return {
+            "answer": f"I couldn't find stats for '{player_name}' in this match.",
+            "evidence": [],
+        }
+
+    bat_entry = next(
+        (
+            (innings["innings"], b)
+            for innings in scorecard["inningsList"]
+            for b in innings["batting"]
+            if b["name"] == matched
+        ),
+        None,
+    )
+    bowl_entry = next(
+        (
+            (innings["innings"], bw)
+            for innings in scorecard["inningsList"]
+            for bw in innings["bowling"]
+            if bw["name"] == matched
+        ),
+        None,
+    )
+    bat_stat = bat_entry[1] if bat_entry else None
+    bowl_stat = bowl_entry[1] if bowl_entry else None
+    if not bat_stat and not bowl_stat:
+        return {
+            "answer": f"{matched} hasn't batted or bowled in the current cycle yet.",
+            "evidence": [],
+        }
+
+    parts: list[str] = []
+    has_bat = bool(bat_stat and (bat_stat["balls"] > 0 or bat_stat["runs"] > 0 or bat_stat["out"]))
+    has_bowl = bool(bowl_stat and (bowl_stat["legalBalls"] > 0 or bowl_stat["runs"] > 0))
+    if has_bat and bat_stat:
+        status_txt = f"out ({bat_stat['dismissal']})" if bat_stat["out"] else "not out"
+        parts.append(
+            f"batted for {bat_stat['runs']} off {bat_stat['balls']} balls ({status_txt})"
+        )
+    if has_bowl and bowl_stat:
+        parts.append(
+            f"bowled {bowl_stat['overs']} ov for {bowl_stat['runs']} runs and "
+            f"{bowl_stat['wickets']} {_plural(bowl_stat['wickets'], 'wicket')}"
+        )
+    if not parts:
+        return {
+            "answer": f"{matched} has no completed batting or bowling stats yet.",
+            "evidence": [],
+        }
+
+    evidence = [
+        int(b.seq)
+        for b in cycle_balls
+        if matched in (b.striker, b.bowler) or b.player_out == matched
+    ][-10:]
+
+    proof: dict[str, Any] | None = None
+    if (prefer_bowling or not has_bat) and has_bowl and bowl_entry and bowl_stat:
+        bowler_inn_balls = [
+            b for b in cycle_balls if b.innings == bowl_entry[0] and b.bowler == matched
+        ]
+        proof = _build_proof(
+            f"{bowl_stat['wickets']} {_plural(bowl_stat['wickets'], 'wicket')}, {bowl_stat['runs']} runs in {bowl_stat['overs']} overs",
+            _bowling_proof_balls(bowler_inn_balls),
+        )
+    elif has_bat and bat_entry and bat_stat:
+        balls_faced = [
+            b
+            for b in cycle_balls
+            if b.innings == bat_entry[0] and b.striker == matched and b.extra_type != "wide"
+        ]
+        proof = _build_proof(
+            f"{bat_stat['runs']} {_plural(bat_stat['runs'], 'run')} from {bat_stat['balls']} {_plural(bat_stat['balls'], 'ball')}",
+            list(reversed(balls_faced)),
+        )
+
+    return _with_proof({"answer": f"{matched}: {'; '.join(parts)}.", "evidence": evidence}, proof)
+
+
 def answer_from_data(
     intent: str,
     player_name: str | None,
@@ -180,7 +465,6 @@ def answer_from_data(
     active_innings_num = scorecard["innings"]
     active_balls = [b for b in cycle_balls if b.innings == active_innings_num]
     if not active_balls:
-        # During innings break, answer innings-level stats using innings 1 balls.
         active_innings_num = 1
         active_balls = [b for b in cycle_balls if b.innings == 1]
 
@@ -189,291 +473,22 @@ def answer_from_data(
         scorecard["inningsList"][0],
     )
 
-    if intent == "score":
-        latest_six = active_balls[-6:]
-        evidence = [int(active_balls[-1].seq)]
-        target_part = f" Target is {scorecard['target']}." if scorecard["target"] is not None else ""
-        proof = _build_proof(
-            f"{inn['runs']}/{inn['wickets']} in {inn['overs']} overs",
-            list(reversed(latest_six)),
-        )
-        result: dict[str, Any] = {
-            "answer": (
-                f"{inn['battingTeam']} are {inn['runs']}/{inn['wickets']} "
-                f"after {inn['overs']} overs (run rate {inn['runRate']:.2f}).{target_part}"
-            ),
-            "evidence": evidence,
-        }
-        if proof is not None:
-            result["proof"] = proof
-        return result
-
-    if intent == "run_rate":
-        latest_six = active_balls[-6:]
-        proof = _build_proof(
-            f"{inn['runRate']:.2f} rpo ({inn['runs']} runs in {inn['overs']} overs)",
-            list(reversed(latest_six)),
-        )
-        result = {
-            "answer": (
-                f"The current run rate is {inn['runRate']:.2f} "
-                f"({inn['runs']} runs in {inn['overs']} overs)."
-            ),
-            "evidence": [int(b.seq) for b in latest_six],
-        }
-        if proof is not None:
-            result["proof"] = proof
-        return result
-
-    if intent == "target":
-        if scorecard["target"] is None:
-            return {
-                "answer": "There is no target yet because the first innings is still in progress.",
-                "evidence": [int(active_balls[-1].seq)],
-            }
-        inn1 = scorecard["inningsList"][0]
-        inn2 = scorecard["inningsList"][1] if len(scorecard["inningsList"]) > 1 else None
-        inn1_balls = [b for b in cycle_balls if b.innings == 1]
-        proof = _build_proof(
-            f"Target {scorecard['target']} ({inn1['runs']}/{inn1['wickets']} in {inn1['overs']} overs)",
-            list(reversed(inn1_balls[-6:])),
-        )
-        if inn2 is not None:
-            needed = max(0, scorecard["target"] - inn2["runs"])
-            result = {
-                "answer": (
-                    f"The target is {scorecard['target']} (after {inn1['battingTeam']} scored "
-                    f"{inn1['runs']}/{inn1['wickets']}). {inn2['battingTeam']} need {needed} more runs."
-                ),
-                "evidence": [int(b.seq) for b in inn1_balls][-3:]
-                + ([int(active_balls[-1].seq)] if inn2["legalBalls"] > 0 else []),
-            }
-        else:
-            result = {
-                "answer": f"The target is {scorecard['target']}.",
-                "evidence": [int(active_balls[-1].seq)],
-            }
-        if proof is not None:
-            result["proof"] = proof
-        return result
-
-    if intent == "top_scorer":
-        # Check across all batters who have batted in the current cycle, keeping each batter's innings.
-        all_batters = [
-            (innings["innings"], b)
-            for innings in scorecard["inningsList"]
-            for b in innings["batting"]
-        ]
-        if not all_batters:
-            return {"answer": "No batting stats are available yet.", "evidence": []}
-        top_inn_num, top = max(all_batters, key=lambda pair: (pair[1]["runs"], -pair[1]["balls"]))
-        top_inn_balls = [b for b in cycle_balls if b.innings == top_inn_num]
-        balls_faced = [
-            b for b in top_inn_balls if b.striker == top["name"] and b.extra_type != "wide"
-        ]
-        evidence = [
-            int(b.seq)
-            for b in top_inn_balls
-            if b.striker == top["name"] and b.runs_bat > 0 and b.extra_type not in {"bye", "legbye"}
-        ]
-        if not evidence:
-            evidence = [int(b.seq) for b in balls_faced][:5]
-        proof = _build_proof(
-            f"{top['runs']} {_plural(top['runs'], 'run')} from {top['balls']} {_plural(top['balls'], 'ball')}",
-            list(reversed(balls_faced)),
-        )
-        result = {
-            "answer": (
-                f"Top scorer is {top['name']} with {top['runs']} runs off "
-                f"{top['balls']} balls ({top['fours']} fours, {top['sixes']} sixes)."
-            ),
-            "evidence": evidence[-10:],
-        }
-        if proof is not None:
-            result["proof"] = proof
-        return result
-
-    if intent == "best_bowler":
-        all_bowlers = [
-            (innings["innings"], bw)
-            for innings in scorecard["inningsList"]
-            for bw in innings["bowling"]
-        ]
-        if not all_bowlers:
-            return {"answer": "No bowling stats are available yet.", "evidence": []}
-        best_inn_num, best = max(
-            all_bowlers, key=lambda pair: (pair[1]["wickets"], -pair[1]["runs"], pair[1]["legalBalls"])
-        )
-        bowler_inn_balls = [
-            b for b in cycle_balls if b.innings == best_inn_num and b.bowler == best["name"]
-        ]
-        evidence = [
-            int(b.seq)
-            for b in bowler_inn_balls
-            if b.wicket_type is not None and b.wicket_type != "run_out"
-        ]
-        if not evidence:
-            evidence = [int(b.seq) for b in bowler_inn_balls][-6:]
-        proof_balls = _bowling_proof_balls(bowler_inn_balls)
-        proof = _build_proof(
-            f"{best['wickets']} {_plural(best['wickets'], 'wicket')}, {best['runs']} runs in {best['overs']} overs",
-            proof_balls,
-        )
-        result = {
-            "answer": (
-                f"Best bowler is {best['name']} with {best['wickets']} wicket"
-                f"{'s' if best['wickets'] != 1 else ''} for {best['runs']} runs "
-                f"in {best['overs']} overs (economy {best['economy']:.2f})."
-            ),
-            "evidence": evidence[-10:],
-        }
-        if proof is not None:
-            result["proof"] = proof
-        return result
-
-    if intent == "partnership":
-        # Walk backwards from the end of active innings until the last wicket fell.
-        partnership_balls: list[Ball] = []
-        for b in reversed(active_balls):
-            if b.wicket_type is not None:
-                break
-            partnership_balls.append(b)
-        partnership_balls.reverse()
-        runs = sum(ball_total_runs(b) for b in partnership_balls)
-        legal_balls = sum(1 for b in partnership_balls if b.legal)
-        pair_label = f"{scorecard['striker']} & {scorecard['nonStriker']}"
-        proof = _build_proof(
-            f"{runs} {_plural(runs, 'run')} from {legal_balls} legal {_plural(legal_balls, 'ball')}",
-            list(reversed(partnership_balls)),
-        )
-        result = {
-            "answer": (
-                f"The current partnership ({pair_label}) is {runs} runs "
-                f"off {legal_balls} legal balls."
-            ),
-            "evidence": [int(b.seq) for b in partnership_balls[-10:]],
-        }
-        if proof is not None:
-            result["proof"] = proof
-        return result
-
-    if intent == "last_over":
-        latest_over = active_balls[-1].over
-        over_balls = [b for b in active_balls if b.over == latest_over]
-        runs = sum(ball_total_runs(b) for b in over_balls)
-        wkts = sum(1 for b in over_balls if b.wicket_type is not None)
-        labels = ", ".join(ball_label(b) for b in over_balls)
-        proof = _build_proof(
-            f"{runs} {_plural(runs, 'run')}, {wkts} {_plural(wkts, 'wicket')} from {len(over_balls)} {_plural(len(over_balls), 'delivery', 'deliveries')}",
-            list(reversed(over_balls)),
-        )
-        result = {
-            "answer": (
-                f"Innings {active_innings_num}, over {latest_over} ({over_balls[0].bowler}): "
-                f"{runs} runs, {wkts} wicket{'s' if wkts != 1 else ''} [{labels}]."
-            ),
-            "evidence": [int(b.seq) for b in over_balls],
-        }
-        if proof is not None:
-            result["proof"] = proof
-        return result
-
-    if intent == "player_stats":
-        if not player_name:
-            return {
-                "answer": "Please mention a player name from the current match to look up stats.",
-                "evidence": [],
-            }
-        known = _known_players(match_id, cycle_balls)
-        matched = _match_player_in_text(player_name, known)
-        if not matched:
-            return {
-                "answer": f"I couldn't find stats for '{player_name}' in this match.",
-                "evidence": [],
-            }
-
-        bat_entry = next(
-            (
-                (innings["innings"], b)
-                for innings in scorecard["inningsList"]
-                for b in innings["batting"]
-                if b["name"] == matched
-            ),
-            None,
-        )
-        bowl_entry = next(
-            (
-                (innings["innings"], bw)
-                for innings in scorecard["inningsList"]
-                for bw in innings["bowling"]
-                if bw["name"] == matched
-            ),
-            None,
-        )
-        bat_stat = bat_entry[1] if bat_entry else None
-        bowl_stat = bowl_entry[1] if bowl_entry else None
-        if not bat_stat and not bowl_stat:
-            return {
-                "answer": f"{matched} hasn't batted or bowled in the current cycle yet.",
-                "evidence": [],
-            }
-
-        parts: list[str] = []
-        has_bat = bool(bat_stat and (bat_stat["balls"] > 0 or bat_stat["runs"] > 0 or bat_stat["out"]))
-        has_bowl = bool(bowl_stat and (bowl_stat["legalBalls"] > 0 or bowl_stat["runs"] > 0))
-        if has_bat and bat_stat:
-            status_txt = f"out ({bat_stat['dismissal']})" if bat_stat["out"] else "not out"
-            parts.append(
-                f"batted for {bat_stat['runs']} off {bat_stat['balls']} balls ({status_txt})"
-            )
-        if has_bowl and bowl_stat:
-            parts.append(
-                f"bowled {bowl_stat['overs']} ov for {bowl_stat['runs']} runs and "
-                f"{bowl_stat['wickets']} wicket{'s' if bowl_stat['wickets'] != 1 else ''}"
-            )
-        if not parts:
-            return {
-                "answer": f"{matched} has no completed batting or bowling stats yet.",
-                "evidence": [],
-            }
-
-        evidence = [
-            int(b.seq)
-            for b in cycle_balls
-            if matched in (b.striker, b.bowler) or b.player_out == matched
-        ][-10:]
-
-        proof: dict[str, Any] | None = None
-        if (prefer_bowling or not has_bat) and has_bowl and bowl_entry and bowl_stat:
-            bowl_inn_num = bowl_entry[0]
-            bowler_inn_balls = [
-                b for b in cycle_balls if b.innings == bowl_inn_num and b.bowler == matched
-            ]
-            proof = _build_proof(
-                f"{bowl_stat['wickets']} {_plural(bowl_stat['wickets'], 'wicket')}, {bowl_stat['runs']} runs in {bowl_stat['overs']} overs",
-                _bowling_proof_balls(bowler_inn_balls),
-            )
-        elif has_bat and bat_entry and bat_stat:
-            bat_inn_num = bat_entry[0]
-            balls_faced = [
-                b
-                for b in cycle_balls
-                if b.innings == bat_inn_num and b.striker == matched and b.extra_type != "wide"
-            ]
-            proof = _build_proof(
-                f"{bat_stat['runs']} {_plural(bat_stat['runs'], 'run')} from {bat_stat['balls']} {_plural(bat_stat['balls'], 'ball')}",
-                list(reversed(balls_faced)),
-            )
-
-        result = {
-            "answer": f"{matched}: {'; '.join(parts)}.",
-            "evidence": evidence,
-        }
-        if proof is not None:
-            result["proof"] = proof
-        return result
-
-    return {"answer": REFUSAL_OUT_OF_SCOPE, "evidence": []}
+    handlers = {
+        "score": lambda: _answer_score(scorecard, inn, active_balls),
+        "run_rate": lambda: _answer_run_rate(inn, active_balls),
+        "target": lambda: _answer_target(scorecard, cycle_balls, active_balls),
+        "top_scorer": lambda: _answer_top_scorer(scorecard, cycle_balls),
+        "best_bowler": lambda: _answer_best_bowler(scorecard, cycle_balls),
+        "partnership": lambda: _answer_partnership(scorecard, active_balls),
+        "last_over": lambda: _answer_last_over(active_innings_num, active_balls),
+        "player_stats": lambda: _answer_player_stats(
+            player_name, match_id, scorecard, cycle_balls, prefer_bowling
+        ),
+    }
+    handler = handlers.get(intent)
+    if handler is None:
+        return {"answer": REFUSAL_OUT_OF_SCOPE, "evidence": []}
+    return handler()
 
 
 async def ask_the_match(

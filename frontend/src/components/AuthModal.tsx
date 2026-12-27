@@ -94,15 +94,29 @@ function GoogleSignInButton({ clientId, onCredential }: GoogleSignInButtonProps)
   );
 }
 
+type AuthMode = "login" | "signup" | "reset-request" | "reset-confirm";
+
+const MODAL_TITLES: Record<AuthMode, string> = {
+  login: "Sign in",
+  signup: "Create account",
+  "reset-request": "Reset password",
+  "reset-confirm": "Choose a new password",
+};
+
+const SUBMIT_LABELS: Record<AuthMode, string> = {
+  login: "Sign in",
+  signup: "Create fan account",
+  "reset-request": "Send reset email",
+  "reset-confirm": "Set new password",
+};
+
 export default function AuthModal({
   open,
   googleClientId = null,
   onClose,
   onAuthenticated,
 }: AuthModalProps) {
-  const [mode, setMode] = useState<
-    "login" | "signup" | "reset-request" | "reset-confirm"
-  >("login");
+  const [mode, setMode] = useState<AuthMode>("login");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -113,6 +127,13 @@ export default function AuthModal({
   const onAuthenticatedRef = useRef(onAuthenticated);
   const onCloseRef = useRef(onClose);
   const googleEnabled = isGoogleSignInEnabled(googleClientId);
+  const isNewPasswordMode = mode === "signup" || mode === "reset-confirm";
+
+  function switchMode(nextMode: AuthMode) {
+    setMode(nextMode);
+    setError(null);
+    setNotice(null);
+  }
 
   useEffect(() => {
     onAuthenticatedRef.current = onAuthenticated;
@@ -194,15 +215,7 @@ export default function AuthModal({
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="auth-title">
       <div className="modal-card">
         <div className="modal-head">
-          <h2 id="auth-title">
-            {mode === "login"
-              ? "Sign in"
-              : mode === "signup"
-              ? "Create account"
-              : mode === "reset-request"
-              ? "Reset password"
-              : "Choose a new password"}
-          </h2>
+          <h2 id="auth-title">{MODAL_TITLES[mode]}</h2>
           <button
             type="button"
             className="btn btn-secondary btn-icon"
@@ -220,11 +233,7 @@ export default function AuthModal({
               role="tab"
               aria-selected={mode === "login"}
               className={`switch-btn ${mode === "login" ? "switch-btn-active" : ""}`}
-              onClick={() => {
-                setMode("login");
-                setError(null);
-                setNotice(null);
-              }}
+              onClick={() => switchMode("login")}
             >
               Sign in
             </button>
@@ -233,11 +242,7 @@ export default function AuthModal({
               role="tab"
               aria-selected={mode === "signup"}
               className={`switch-btn ${mode === "signup" ? "switch-btn-active" : ""}`}
-              onClick={() => {
-                setMode("signup");
-                setError(null);
-                setNotice(null);
-              }}
+              onClick={() => switchMode("signup")}
             >
               Sign up
             </button>
@@ -246,11 +251,7 @@ export default function AuthModal({
           <button
             type="button"
             className="btn btn-secondary btn-full"
-            onClick={() => {
-              setMode("login");
-              setError(null);
-              setNotice(null);
-            }}
+            onClick={() => switchMode("login")}
           >
             Back to sign in
           </button>
@@ -310,15 +311,11 @@ export default function AuthModal({
                 type="password"
                 autoComplete={mode === "login" ? "current-password" : "new-password"}
                 required
-                minLength={mode === "signup" || mode === "reset-confirm" ? 6 : 1}
+                minLength={isNewPasswordMode ? 6 : 1}
                 maxLength={72}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder={
-                  mode === "signup" || mode === "reset-confirm"
-                    ? "At least 6 characters"
-                    : "Your password"
-                }
+                placeholder={isNewPasswordMode ? "At least 6 characters" : "Your password"}
               />
             </label>
           )}
@@ -335,15 +332,7 @@ export default function AuthModal({
           )}
 
           <button type="submit" className="btn btn-primary btn-full" disabled={submitting}>
-            {submitting
-              ? "Please wait..."
-              : mode === "login"
-              ? "Sign in"
-              : mode === "signup"
-              ? "Create fan account"
-              : mode === "reset-request"
-              ? "Send reset email"
-              : "Set new password"}
+            {submitting ? "Please wait..." : SUBMIT_LABELS[mode]}
           </button>
         </form>
 
@@ -351,11 +340,7 @@ export default function AuthModal({
           <button
             type="button"
             className="btn btn-secondary btn-full"
-            onClick={() => {
-              setMode("reset-request");
-              setError(null);
-              setNotice(null);
-            }}
+            onClick={() => switchMode("reset-request")}
           >
             Forgot password?
           </button>

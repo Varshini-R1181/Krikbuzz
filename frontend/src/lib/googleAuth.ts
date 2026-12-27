@@ -86,6 +86,13 @@ export function resetGoogleInitForTests(): void {
   gsiLoadPromise = null;
 }
 
+export function readCspNonce(
+  doc: Pick<Document, "querySelector"> | null = typeof document !== "undefined" ? document : null
+): string | null {
+  const value = doc?.querySelector('meta[name="csp-nonce"]')?.getAttribute("content")?.trim();
+  return value || null;
+}
+
 export function loadGoogleIdentityServices(): Promise<GoogleAccountsId> {
   if (typeof window === "undefined") {
     return Promise.reject(new Error("Google Sign-In is only available in the browser."));
@@ -103,6 +110,12 @@ export function loadGoogleIdentityServices(): Promise<GoogleAccountsId> {
       `script[src="${GOOGLE_GSI_SCRIPT_URL}"]`
     );
     const script = existing ?? document.createElement("script");
+    const nonce = readCspNonce();
+    if (nonce && !script.nonce) {
+      // Google Identity Services reads document.currentScript.nonce and applies it
+      // to dynamically injected <style> elements, keeping strict CSP without 'unsafe-inline'.
+      script.nonce = nonce;
+    }
 
     const onLoad = () => {
       const api = (window as WindowWithGoogle).google?.accounts?.id;

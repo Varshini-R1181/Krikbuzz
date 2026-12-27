@@ -47,6 +47,10 @@ RESET_REQUESTED_MESSAGE = (
 )
 RESET_UNAVAILABLE_MESSAGE = "Password reset email is temporarily unavailable."
 INVALID_RESET_TOKEN_MESSAGE = "Invalid or expired password reset token."
+EMAIL_ALREADY_REGISTERED_MESSAGE = "Email is already registered."
+GOOGLE_PASSWORD_EXISTS_MESSAGE = (
+    "An account with this email already exists. Please sign in with your password."
+)
 RESET_TOKEN_TTL_SECONDS = 30 * 60
 
 
@@ -69,7 +73,7 @@ async def signup(
     if existing.scalar_one_or_none() is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Email is already registered.",
+            detail=EMAIL_ALREADY_REGISTERED_MESSAGE,
         )
 
     # Signup can never set the role; every new account starts as a fan.
@@ -82,12 +86,12 @@ async def signup(
     db.add(user)
     try:
         await db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Email is already registered.",
-        )
+            detail=EMAIL_ALREADY_REGISTERED_MESSAGE,
+        ) from exc
     await db.refresh(user)
 
     token = create_access_token(user, settings)
@@ -150,6 +154,14 @@ async def request_password_reset(
 
     mailer = request.app.state.password_reset_mailer
     if not mailer.configured:
+        issues = getattr(mailer, "configuration_issues", None)
+        if issues:
+            logger.warning(
+                "Password reset mail unavailable: missing/invalid %s",
+                ", ".join(issues),
+            )
+        else:
+            logger.warning("Password reset mail unavailable: mailer is not configured")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=RESET_UNAVAILABLE_MESSAGE,
@@ -189,7 +201,7 @@ async def request_password_reset(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=RESET_UNAVAILABLE_MESSAGE,
-        )
+        ) from exc
 
     return MessageResponse(message=RESET_REQUESTED_MESSAGE)
 
@@ -291,7 +303,7 @@ async def google_login(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=str(exc),
-        )
+        ) from exc
 
     sub = verified["sub"]
     email = verified["email"]
@@ -311,7 +323,7 @@ async def google_login(
             )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="An account with this email already exists. Please sign in with your password.",
+            detail=GOOGLE_PASSWORD_EXISTS_MESSAGE,
         )
 
     by_sub = await db.execute(select(User).where(User.pw_hash == sentinel))
@@ -330,12 +342,12 @@ async def google_login(
     db.add(user)
     try:
         await db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="An account with this email already exists. Please sign in with your password.",
-        )
+            detail=GOOGLE_PASSWORD_EXISTS_MESSAGE,
+        ) from exc
     await db.refresh(user)
 
     token = create_access_token(user, settings)
