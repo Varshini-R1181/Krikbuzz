@@ -14,6 +14,7 @@ from app.cricket import DEMO_MATCH_ID
 from app.db import Base, make_engine, make_session_factory
 from app.demo_match import DEMO_MATCH_SCRIPT
 from app.llm import LLMClient
+from app.mailer import SMTPMailer
 from app.models import User
 from app.rate_limit import SlidingWindowRateLimiter
 from app.routes import ask as ask_routes
@@ -82,6 +83,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
         app.state.settings = cfg
+        app.state.password_reset_mailer = SMTPMailer(cfg)
         app.state.engine = engine
         app.state.session_factory = session_factory
         app.state.hub = hub
@@ -95,6 +97,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.login_fail_ip_limiter = SlidingWindowRateLimiter(max_requests=30, window_seconds=60.0)
         app.state.signup_rate_limiter = SlidingWindowRateLimiter(max_requests=20, window_seconds=60.0)
         app.state.google_auth_rate_limiter = SlidingWindowRateLimiter(max_requests=30, window_seconds=60.0)
+        app.state.password_reset_request_ip_limiter = SlidingWindowRateLimiter(
+            max_requests=10, window_seconds=900.0
+        )
+        app.state.password_reset_request_email_limiter = SlidingWindowRateLimiter(
+            max_requests=3, window_seconds=900.0
+        )
+        app.state.password_reset_confirm_ip_limiter = SlidingWindowRateLimiter(
+            max_requests=10, window_seconds=900.0
+        )
         app.state.ws_ip_counts = {}
 
         async with engine.begin() as conn:

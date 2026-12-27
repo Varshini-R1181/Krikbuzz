@@ -1,7 +1,11 @@
 import asyncio
+import hashlib
+import logging
+import secrets
+import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,24 +18,36 @@ from app.auth import (
     verify_password,
 )
 from app.config import Settings
+from app.mailer import MailDeliveryError
 from app.google_auth import (
     GoogleTokenError,
     is_google_account,
     make_google_pw_sentinel,
     verify_google_id_token,
 )
-from app.models import User
+from app.models import PasswordResetToken, User
 from app.rate_limit import read_client_ip
 from app.schemas import (
     AuthConfigResponse,
     AuthResponse,
     GoogleAuthRequest,
     LoginRequest,
+    MessageResponse,
+    PasswordResetConfirm,
+    PasswordResetRequest,
     SignupRequest,
     UserOut,
 )
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+logger = logging.getLogger(__name__)
+
+RESET_REQUESTED_MESSAGE = (
+    "If an account exists for that email, password reset instructions will be sent."
+)
+RESET_UNAVAILABLE_MESSAGE = "Password reset email is temporarily unavailable."
+INVALID_RESET_TOKEN_MESSAGE = "Invalid or expired password reset token."
+RESET_TOKEN_TTL_SECONDS = 30 * 60
 
 
 @router.post("/signup", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
@@ -109,6 +125,136 @@ async def login(
 
     token = create_access_token(user, settings)
     return AuthResponse(token=token, user=UserOut.model_validate(user))
+
+
+@router.post(
+    "/password-reset/request",
+    response_model=MessageResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def request_password_reset(
+    body: PasswordResetRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> MessageResponse:
+    client_ip = read_client_ip(request.headers, request.client)
+    request_ip_limiter = request.app.state.password_reset_request_ip_limiter
+    request_email_limiter = request.app.state.password_reset_request_email_limiter
+    if not request_ip_limiter.allow(f"password_reset_request:{client_ip}") or not (
+        request_email_limiter.allow(f"password_reset_email:{body.email}")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many password reset requests. Please wait and try again.",
+        )
+
+    mailer = request.app.state.password_reset_mailer
+    if not mailer.configured:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=RESET_UNAVAILABLE_MESSAGE,
+        )
+
+    result = await db.execute(select(User).where(User.email == body.email))
+    user = result.scalar_one_or_none()
+    if user is None:
+        return MessageResponse(message=RESET_REQUESTED_MESSAGE)
+
+    now = int(time.time())
+    token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    await db.execute(
+        delete(PasswordResetToken).where(
+            (PasswordResetToken.user_id == user.id)
+            | (PasswordResetToken.expires_at <= now)
+        )
+    )
+    db.add(
+        PasswordResetToken(
+            user_id=user.id,
+            token_hash=token_hash,
+            expires_at=now + RESET_TOKEN_TTL_SECONDS,
+        )
+    )
+    await db.commit()
+
+    try:
+        await asyncio.to_thread(mailer.send_password_reset, user.email, token)
+    except MailDeliveryError as exc:
+        await db.execute(
+            delete(PasswordResetToken).where(PasswordResetToken.token_hash == token_hash)
+        )
+        await db.commit()
+        logger.warning("Password reset mail delivery failed (%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=RESET_UNAVAILABLE_MESSAGE,
+        )
+
+    return MessageResponse(message=RESET_REQUESTED_MESSAGE)
+
+
+@router.post(
+    "/password-reset/confirm",
+    response_model=MessageResponse,
+)
+async def confirm_password_reset(
+    body: PasswordResetConfirm,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> MessageResponse:
+    client_ip = read_client_ip(request.headers, request.client)
+    limiter = request.app.state.password_reset_confirm_ip_limiter
+    if not limiter.allow(f"password_reset_confirm:{client_ip}"):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many password reset attempts. Please wait and try again.",
+        )
+
+    token_hash = hashlib.sha256(body.token.encode("utf-8")).hexdigest()
+    result = await db.execute(
+        select(PasswordResetToken).where(PasswordResetToken.token_hash == token_hash)
+    )
+    reset_token = result.scalar_one_or_none()
+    now = int(time.time())
+    if (
+        reset_token is None
+        or reset_token.used_at is not None
+        or reset_token.expires_at <= now
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=INVALID_RESET_TOKEN_MESSAGE,
+        )
+
+    claimed = await db.execute(
+        update(PasswordResetToken)
+        .where(
+            PasswordResetToken.id == reset_token.id,
+            PasswordResetToken.used_at.is_(None),
+            PasswordResetToken.expires_at > now,
+        )
+        .values(used_at=now)
+    )
+    if claimed.rowcount != 1:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=INVALID_RESET_TOKEN_MESSAGE,
+        )
+
+    user_result = await db.execute(select(User).where(User.id == reset_token.user_id))
+    user = user_result.scalar_one_or_none()
+    if user is None:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=INVALID_RESET_TOKEN_MESSAGE,
+        )
+
+    user.pw_hash = hash_password(body.new_password)
+    await db.commit()
+    return MessageResponse(message="Password updated.")
 
 
 @router.get("/config", response_model=AuthConfigResponse)

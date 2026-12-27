@@ -79,6 +79,23 @@ export async function login(email: string, password: string): Promise<AuthRespon
   });
 }
 
+export async function requestPasswordReset(email: string): Promise<{ message: string }> {
+  return requestJson<{ message: string }>("/api/auth/password-reset/request", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+export async function confirmPasswordReset(
+  token: string,
+  newPassword: string
+): Promise<{ message: string }> {
+  return requestJson<{ message: string }>("/api/auth/password-reset/confirm", {
+    method: "POST",
+    body: JSON.stringify({ token, new_password: newPassword }),
+  });
+}
+
 export async function fetchAuthConfig(): Promise<AuthConfig> {
   return requestJson<AuthConfig>("/api/auth/config");
 }

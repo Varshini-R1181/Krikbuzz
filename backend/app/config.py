@@ -41,6 +41,12 @@ class Settings:
     commentary_batch_size: int = 20
     commentary_batch_max_tokens: int = 900
     google_client_id: str = ""
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    smtp_timeout_seconds: float = 10.0
 
 
 def _parse_bool(value: str, default: bool = True) -> bool:
@@ -91,6 +97,12 @@ def load_settings() -> Settings:
     commentary_batch_size = int(os.getenv("COMMENTARY_BATCH_SIZE", "20"))
     commentary_batch_max_tokens = int(os.getenv("COMMENTARY_BATCH_MAX_TOKENS", "900"))
     google_client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+    smtp_host = os.getenv("SMTP_HOST", "").strip()
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+    smtp_username = os.getenv("SMTP_USERNAME", "").strip()
+    smtp_password = os.getenv("SMTP_PASSWORD", "")
+    smtp_from = os.getenv("SMTP_FROM", "").strip()
+    smtp_timeout_seconds = float(os.getenv("SMTP_TIMEOUT_SECONDS", "10"))
 
     return Settings(
         env=env,
@@ -122,4 +134,10 @@ def load_settings() -> Settings:
         commentary_batch_size=commentary_batch_size,
         commentary_batch_max_tokens=commentary_batch_max_tokens,
         google_client_id=google_client_id,
+        smtp_host=smtp_host,
+        smtp_port=smtp_port,
+        smtp_username=smtp_username,
+        smtp_password=smtp_password,
+        smtp_from=smtp_from,
+        smtp_timeout_seconds=smtp_timeout_seconds,
     )

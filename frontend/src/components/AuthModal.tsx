@@ -1,5 +1,12 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { ApiError, login, loginWithGoogle, signup } from "../lib/api";
+import {
+  ApiError,
+  confirmPasswordReset,
+  login,
+  loginWithGoogle,
+  requestPasswordReset,
+  signup,
+} from "../lib/api";
 import {
   clearGoogleCredentialHandler,
   GOOGLE_BUTTON_WIDTH,
@@ -93,12 +100,16 @@ export default function AuthModal({
   onClose,
   onAuthenticated,
 }: AuthModalProps) {
-  const [mode, setMode] = useState<"login" | "signup">("login");
+  const [mode, setMode] = useState<
+    "login" | "signup" | "reset-request" | "reset-confirm"
+  >("login");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [resetToken, setResetToken] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const onAuthenticatedRef = useRef(onAuthenticated);
   const onCloseRef = useRef(onClose);
   const googleEnabled = isGoogleSignInEnabled(googleClientId);
@@ -145,7 +156,22 @@ export default function AuthModal({
     event.preventDefault();
     setSubmitting(true);
     setError(null);
+    setNotice(null);
     try {
+      if (mode === "reset-request") {
+        const response = await requestPasswordReset(email);
+        setNotice(response.message);
+        setMode("reset-confirm");
+        return;
+      }
+      if (mode === "reset-confirm") {
+        const response = await confirmPasswordReset(resetToken, password);
+        setNotice(response.message);
+        setPassword("");
+        setResetToken("");
+        setMode("login");
+        return;
+      }
       const auth =
         mode === "login"
           ? await login(email, password)
@@ -168,7 +194,15 @@ export default function AuthModal({
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="auth-title">
       <div className="modal-card">
         <div className="modal-head">
-          <h2 id="auth-title">{mode === "login" ? "Sign in" : "Create account"}</h2>
+          <h2 id="auth-title">
+            {mode === "login"
+              ? "Sign in"
+              : mode === "signup"
+              ? "Create account"
+              : mode === "reset-request"
+              ? "Reset password"
+              : "Choose a new password"}
+          </h2>
           <button
             type="button"
             className="btn btn-secondary btn-icon"
@@ -179,32 +213,48 @@ export default function AuthModal({
           </button>
         </div>
 
-        <div className="auth-switch" role="tablist" aria-label="Authentication mode">
+        {(mode === "login" || mode === "signup") ? (
+          <div className="auth-switch" role="tablist" aria-label="Authentication mode">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "login"}
+              className={`switch-btn ${mode === "login" ? "switch-btn-active" : ""}`}
+              onClick={() => {
+                setMode("login");
+                setError(null);
+                setNotice(null);
+              }}
+            >
+              Sign in
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "signup"}
+              className={`switch-btn ${mode === "signup" ? "switch-btn-active" : ""}`}
+              onClick={() => {
+                setMode("signup");
+                setError(null);
+                setNotice(null);
+              }}
+            >
+              Sign up
+            </button>
+          </div>
+        ) : (
           <button
             type="button"
-            role="tab"
-            aria-selected={mode === "login"}
-            className={`switch-btn ${mode === "login" ? "switch-btn-active" : ""}`}
+            className="btn btn-secondary btn-full"
             onClick={() => {
               setMode("login");
               setError(null);
+              setNotice(null);
             }}
           >
-            Sign in
+            Back to sign in
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "signup"}
-            className={`switch-btn ${mode === "signup" ? "switch-btn-active" : ""}`}
-            onClick={() => {
-              setMode("signup");
-              setError(null);
-            }}
-          >
-            Sign up
-          </button>
-        </div>
+        )}
 
         <form onSubmit={handleSubmit} className="auth-form">
           {mode === "signup" && (
@@ -223,34 +273,64 @@ export default function AuthModal({
             </label>
           )}
 
-          <label className="field">
-            <span>Email</span>
-            <input
-              type="email"
-              autoComplete="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="fan@example.com"
-            />
-          </label>
+          {mode !== "reset-confirm" && (
+            <label className="field">
+              <span>Email</span>
+              <input
+                type="email"
+                autoComplete="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="fan@example.com"
+              />
+            </label>
+          )}
 
-          <label className="field">
-            <span>Password</span>
-            <input
-              type="password"
-              autoComplete={mode === "login" ? "current-password" : "new-password"}
-              required
-              minLength={mode === "signup" ? 6 : 1}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={mode === "signup" ? "At least 6 characters" : "Your password"}
-            />
-          </label>
+          {mode === "reset-confirm" && (
+            <label className="field">
+              <span>Email reset token</span>
+              <input
+                type="text"
+                autoComplete="one-time-code"
+                required
+                minLength={32}
+                maxLength={128}
+                value={resetToken}
+                onChange={(e) => setResetToken(e.target.value)}
+                placeholder="Paste the token from your email"
+              />
+            </label>
+          )}
+
+          {mode !== "reset-request" && (
+            <label className="field">
+              <span>{mode === "reset-confirm" ? "New password" : "Password"}</span>
+              <input
+                type="password"
+                autoComplete={mode === "login" ? "current-password" : "new-password"}
+                required
+                minLength={mode === "signup" || mode === "reset-confirm" ? 6 : 1}
+                maxLength={72}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={
+                  mode === "signup" || mode === "reset-confirm"
+                    ? "At least 6 characters"
+                    : "Your password"
+                }
+              />
+            </label>
+          )}
 
           {error && (
             <p className="feedback feedback-error" role="alert">
               {error}
+            </p>
+          )}
+          {notice && (
+            <p className="feedback" role="status" aria-live="polite">
+              {notice}
             </p>
           )}
 
@@ -259,11 +339,29 @@ export default function AuthModal({
               ? "Please wait..."
               : mode === "login"
               ? "Sign in"
-              : "Create fan account"}
+              : mode === "signup"
+              ? "Create fan account"
+              : mode === "reset-request"
+              ? "Send reset email"
+              : "Set new password"}
           </button>
         </form>
 
-        {googleEnabled && googleClientId && (
+        {mode === "login" && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-full"
+            onClick={() => {
+              setMode("reset-request");
+              setError(null);
+              setNotice(null);
+            }}
+          >
+            Forgot password?
+          </button>
+        )}
+
+        {mode === "login" && googleEnabled && googleClientId && (
           <GoogleSignInButton
             clientId={googleClientId}
             onCredential={handleGoogleCredential}

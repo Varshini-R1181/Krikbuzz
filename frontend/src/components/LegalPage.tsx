@@ -89,6 +89,11 @@ function PrivacyContent() {
             <strong>Chat messages:</strong> your user ID, match ID, message text (up to 500
             characters), and timestamp.
           </li>
+          <li>
+            <strong>Password reset:</strong> the account ID, SHA-256 hash of a one-time reset token,
+            expiry, and used timestamp. The raw token is sent to the submitted account email via
+            configured SMTP and is not stored in the database.
+          </li>
         </ul>
         <p>
           The app also stores simulated match data (balls, commentary, commentary cache, and innings
@@ -109,19 +114,29 @@ function PrivacyContent() {
             proxy) and, for failed logins, the submitted email address.
           </li>
           <li>
+            Password reset requests use your client IP address and normalized email address;
+            reset-token attempts use your client IP address.
+          </li>
+          <li>
             Chat messages and signed-in Ask questions use your user ID.
           </li>
         </ul>
         <p>
-          These counters cover sliding windows of 10 to 60 seconds and disappear automatically when
-          they expire or when the server restarts.
+          These counters cover sliding windows of 10 seconds to 15 minutes and disappear
+          automatically when they expire or when the server restarts.
         </p>
       </section>
 
       <section className="legal-section">
-        <h2>3. AI providers and voice input</h2>
-        <p>When API keys are configured on the server, the app calls these external AI services:</p>
+        <h2>3. AI providers, email delivery, and voice input</h2>
+        <p>When configured on the server, the app may use these external services:</p>
         <ul>
+          <li>
+            <strong>Password reset email:</strong> if the operator configures SMTP, the selected
+            mail provider receives the account email address and the one-time reset token so it can
+            deliver the reset message. No mail provider is configured by this repository by
+            default.
+          </li>
           <li>
             <strong>Chat moderation:</strong> Chat text first runs through a local English and
             Hinglish blocklist and HTML check. If allowed, only the message text (without your name,
@@ -243,6 +258,7 @@ function TermsContent() {
         <ul>
           <li>Every account created through signup receives the standard fan role.</li>
           <li>Keep your password private and use accurate email information.</li>
+          <li>Password reset requires access to the account email and configured mail delivery.</li>
           <li>
             You are responsible for activity sent from your account while signed in. Sign out when
             using a shared device.
