@@ -64,6 +64,7 @@ export default function AskTab({ matchId, token, onJumpToBall }: AskTabProps) {
   const [listening, setListening] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<{ question: string; response: AskResponse }[]>([]);
+  const [announcement, setAnnouncement] = useState<{ id: number; text: string } | null>(null);
   const [proofExpanded, setProofExpanded] = useState(false);
   const [missingBallSeq, setMissingBallSeq] = useState<number | null>(null);
 
@@ -141,6 +142,10 @@ export default function AskTab({ matchId, token, onJumpToBall }: AskTabProps) {
     setMissingBallSeq(null);
     try {
       const response = await askMatch(matchId, cleaned, token);
+      setAnnouncement((previous) => ({
+        id: (previous?.id ?? 0) + 1,
+        text: response.answer,
+      }));
       setHistory((prev) => {
         const clearedPrev = prev.map((item) => ({
           ...item,
@@ -170,6 +175,9 @@ export default function AskTab({ matchId, token, onJumpToBall }: AskTabProps) {
 
   return (
     <section className="panel ask-panel" aria-label="Ask the match">
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {announcement && <span key={announcement.id}>{announcement.text}</span>}
+      </div>
       <div className="predict-head">
         <h2>Ask the match</h2>
         <span className="muted-small">Grounded stats only</span>
@@ -262,7 +270,7 @@ export default function AskTab({ matchId, token, onJumpToBall }: AskTabProps) {
       {history.length === 0 ? (
         <p className="muted-copy chat-empty">Try one of the questions above to get started.</p>
       ) : (
-        <div className="ask-history" aria-live="polite">
+        <div className="ask-history">
           {history.map((entry, idx) => {
             const proof = idx === 0 ? entry.response.proof : undefined;
             const capNotice = proof ? formatProofCapNotice(proof) : null;
