@@ -40,6 +40,7 @@ class Settings:
     gemini_rpm: int = 15
     commentary_batch_size: int = 20
     commentary_batch_max_tokens: int = 900
+    google_client_id: str = ""
 
 
 def _parse_bool(value: str, default: bool = True) -> bool:
@@ -89,6 +90,7 @@ def load_settings() -> Settings:
     gemini_rpm = int(os.getenv("GEMINI_RPM", "15"))
     commentary_batch_size = int(os.getenv("COMMENTARY_BATCH_SIZE", "20"))
     commentary_batch_max_tokens = int(os.getenv("COMMENTARY_BATCH_MAX_TOKENS", "900"))
+    google_client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
 
     return Settings(
         env=env,
@@ -119,4 +121,5 @@ def load_settings() -> Settings:
         gemini_rpm=gemini_rpm,
         commentary_batch_size=commentary_batch_size,
         commentary_batch_max_tokens=commentary_batch_max_tokens,
+        google_client_id=google_client_id,
     )

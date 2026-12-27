@@ -10,6 +10,7 @@ import Scoreboard from "./components/Scoreboard";
 import TableTab from "./components/TableTab";
 import { resolveRoute, routePath, type AppRoute } from "./lib/routes";
 import {
+  fetchAuthConfig,
   fetchBallsWindow,
   fetchChat,
   fetchCommentary,
@@ -133,6 +134,7 @@ function MatchApp({ onNavigate }: MatchAppProps) {
     }
   });
   const [user, setUser] = useState<User | null>(null);
+  const [googleClientId, setGoogleClientId] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [resyncNotice, setResyncNotice] = useState<string | null>(null);
   const [catchUp, setCatchUp] = useState<CatchUpSummary | null>(null);
@@ -327,6 +329,21 @@ function MatchApp({ onNavigate }: MatchAppProps) {
     },
     [persistSnapshot]
   );
+
+  // Load runtime public auth config (e.g. Google Client ID set on Render).
+  useEffect(() => {
+    let active = true;
+    fetchAuthConfig()
+      .then((cfg) => {
+        if (active) setGoogleClientId(cfg.googleClientId || null);
+      })
+      .catch(() => {
+        if (active) setGoogleClientId(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Restore saved Bearer token on mount.
   useEffect(() => {
@@ -775,6 +792,7 @@ function MatchApp({ onNavigate }: MatchAppProps) {
 
       <AuthModal
         open={authModalOpen}
+        googleClientId={googleClientId}
         onClose={() => setAuthModalOpen(false)}
         onAuthenticated={handleAuthenticated}
       />

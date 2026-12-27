@@ -18,6 +18,9 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password: str, pw_hash: str) -> bool:
+    # Google-only accounts store a non-bcrypt sentinel and cannot sign in with a password.
+    if pw_hash.startswith("google:"):
+        return False
     # Guard against oversized inputs or corrupted hashes throwing ValueError.
     if len(password.encode("utf-8")) > 72:
         return False

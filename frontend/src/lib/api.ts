@@ -1,5 +1,6 @@
 import type {
   AskResponse,
+  AuthConfig,
   AuthResponse,
   BallMessage,
   Bucket,
@@ -75,6 +76,17 @@ export async function login(email: string, password: string): Promise<AuthRespon
   return requestJson<AuthResponse>("/api/auth/login", {
     method: "POST",
     body: JSON.stringify({ email, password }),
+  });
+}
+
+export async function fetchAuthConfig(): Promise<AuthConfig> {
+  return requestJson<AuthConfig>("/api/auth/config");
+}
+
+export async function loginWithGoogle(credential: string): Promise<AuthResponse> {
+  return requestJson<AuthResponse>("/api/auth/google", {
+    method: "POST",
+    body: JSON.stringify({ credential }),
   });
 }
 

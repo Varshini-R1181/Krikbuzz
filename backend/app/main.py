@@ -94,6 +94,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.login_fail_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=60.0)
         app.state.login_fail_ip_limiter = SlidingWindowRateLimiter(max_requests=30, window_seconds=60.0)
         app.state.signup_rate_limiter = SlidingWindowRateLimiter(max_requests=20, window_seconds=60.0)
+        app.state.google_auth_rate_limiter = SlidingWindowRateLimiter(max_requests=30, window_seconds=60.0)
         app.state.ws_ip_counts = {}
 
         async with engine.begin() as conn:
@@ -118,13 +119,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = cfg
 
     # Security headers compatible with WebSockets, PWA service worker, and Web Speech API.
+    # Only allow Google Identity Services origins when GOOGLE_CLIENT_ID is configured.
     # No permissive CORS middleware is registered (same-origin by default).
+    if cfg.google_client_id:
+        script_src = "'self' https://accounts.google.com/gsi/client"
+        style_src = "'self' https://accounts.google.com/gsi/style"
+        connect_src = "'self' ws: wss: https://accounts.google.com/gsi/"
+        frame_src = "https://accounts.google.com/gsi/"
+    else:
+        script_src = "'self'"
+        style_src = "'self'"
+        connect_src = "'self' ws: wss:"
+        frame_src = "'none'"
+
     csp_policy = (
         "default-src 'self'; "
-        "script-src 'self'; "
-        "style-src 'self'; "
+        f"script-src {script_src}; "
+        f"style-src {style_src}; "
         "img-src 'self' data:; "
-        "connect-src 'self' ws: wss:; "
+        f"connect-src {connect_src}; "
+        f"frame-src {frame_src}; "
         "manifest-src 'self'; "
         "worker-src 'self'; "
         "frame-ancestors 'none'; "

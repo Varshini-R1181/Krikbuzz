@@ -96,7 +96,10 @@ test("service worker policy caches app shell only and excludes API, auth, chat, 
 
   // Never cache auth, chat, predictions, ask, any API route, WS, sw.js, or non-GET requests.
   assert.equal(shouldCacheAppShellUrl("/api/auth/login", "POST", origin), false);
+  assert.equal(shouldCacheAppShellUrl("/api/auth/config", "GET", origin), false);
+  assert.equal(shouldCacheAppShellUrl("/api/auth/google", "POST", origin), false);
   assert.equal(shouldCacheAppShellUrl("/api/auth/me", "GET", origin), false);
+  assert.equal(shouldCacheAppShellUrl("https://accounts.google.com/gsi/client", "GET", origin), false);
   assert.equal(shouldCacheAppShellUrl("/api/matches/demo/chat", "GET", origin), false);
   assert.equal(shouldCacheAppShellUrl("/api/matches/demo/chat", "POST", origin), false);
   assert.equal(shouldCacheAppShellUrl("/api/matches/demo/predictions", "POST", origin), false);

@@ -74,9 +74,10 @@ function PrivacyContent() {
           <li>
             <strong>Account details:</strong> your display name (up to 120 characters), email
             address (lowercased and stored uniquely), a salted <code>bcrypt</code> hash of your
-            password (we never store your plain-text password), and your account role (
-            <code>fan</code> or <code>admin</code>). Accounts currently use email and password
-            sign-in only.
+            password (we never store your plain-text password) or, if you sign in with Google, an
+            internal Google account identifier sentinel (<code>google:&lt;sub&gt;</code>) so
+            password sign-in is disabled for that account, and your account role (
+            <code>fan</code> or <code>admin</code>).
           </li>
           <li>
             <strong>Predictions:</strong> your user ID, match ID, cycle, innings, over, chosen run
@@ -183,6 +184,13 @@ function PrivacyContent() {
           <li>
             <strong>Supabase</strong> hosts the PostgreSQL database in production (local
             development uses SQLite).
+          </li>
+          <li>
+            <strong>Google Sign-In (optional):</strong> When enabled by the server, signing in with
+            Google loads Google Identity Services from <code>accounts.google.com</code>. The server
+            verifies the Google ID token and uses only your verified email, display name, and
+            Google account ID (<code>sub</code>). Existing password accounts are never
+            auto-linked.
           </li>
         </ul>
       </section>

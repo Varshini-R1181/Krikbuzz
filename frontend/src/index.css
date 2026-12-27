@@ -1255,3 +1255,38 @@ input:focus-visible {
   color: var(--accent);
   text-decoration: underline;
 }
+
+.google-auth-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.google-btn-wrap {
+  display: flex;
+  justify-content: center;
+  min-height: 44px;
+}
+
+.google-auth-note {
+  margin: 0;
+  text-align: center;
+}

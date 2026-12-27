@@ -12,6 +12,10 @@ export interface AuthResponse {
   user: User;
 }
 
+export interface AuthConfig {
+  googleClientId: string | null;
+}
+
 export type Bucket = "0-5" | "6-10" | "11+";
 
 export interface BallMessage {

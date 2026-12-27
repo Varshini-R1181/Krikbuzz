@@ -59,3 +59,11 @@ class UserOut(BaseModel):
 class AuthResponse(BaseModel):
     token: str
     user: UserOut
+
+
+class GoogleAuthRequest(BaseModel):
+    credential: str = Field(min_length=10, max_length=4096)
+
+
+class AuthConfigResponse(BaseModel):
+    googleClientId: str | None = None
