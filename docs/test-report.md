@@ -1,126 +1,181 @@
 # Krikbuzz Live acceptance test report
 
-**Date:** 2026-12-27
+**Date:** 2026-12-27 (UTC run window ~13:29–13:37 UTC)
 **Live target:** <https://krikbuzz-igqj.onrender.com>
-**Coverage source:** the complete BRIEF.md supplied in the task context, plus the checked-in SPEC.md. The worktree itself does not contain BRIEF.md.
+**Git head tested:** `fc591c2` (`Support Brevo HTTPS API for password reset on Render Free tier`)
+**Coverage source:** checked-in `SPEC.md` and previous `docs/test-report.md`. `BRIEF.md` is gitignored and not present in this worktree.
 
-Status means **PASS** = directly observed or command passed, **FAIL** = absent or contrary evidence, and **UNTESTED** = not safely or definitively verified. A partial observation is called out rather than promoted to a full pass.
+Status definitions:
+- **PASS** = directly executed/observed in this run and met the criterion.
+- **FAIL** = executed/observed failure, or feature absent in codebase.
+- **UNTESTED** = could not be safely, completely, or definitively verified in this run.
 
-## Summary
+No application code was edited during this acceptance check. Only `backend/tests/live_smoke.py` (added env-driven admin simulate check without printing credentials) and this report were updated.
 
-- Local backend suite: **123 passed**, 10 warnings.
-- Frontend Node tests: **41 passed**; production frontend build passed.
-- Full live smoke run `a3e8f2a3`: **30 passed, 0 failed, 1 untested** (admin-positive simulate path).
-- Separate live chat-broadcast run `9c6bb14a`: **2 passed, 0 failed, 0 untested**.
-- A separate read-only stale-cursor probe passed. The full run and the supplementary probes are reported separately because the latter were added after the full run; the full production-write suite was not repeated.
-- These are smoke-script check totals, not the M3 acceptance-criterion totals: the exact “every ball to every client within 1 s” criterion remains **UNTESTED**; only observed inter-client spread was measured.
+---
 
-## Local validation
+## Failures (action items awaiting approval)
 
-| Command | Result |
-|---|---|
-| `Set-Location backend; python -m pytest -q` | **PASS** — 123 passed in 182.37 s; 10 warnings, including asyncio/deprecation and aiosqlite worker-thread warnings. |
-| `Set-Location frontend; node --test tests/*.test.ts` | **PASS** — 41 passed, 0 failed, 0 skipped. |
-| `Set-Location frontend; npm ci` | **PASS** — installed the locked frontend dependencies; audit reported 0 vulnerabilities. Required after the initial build found `tsc` missing. |
-| `Set-Location frontend; npm run build` | **PASS** — TypeScript check and Vite production bundle completed; Vite 6.4.6 emitted `dist/index.html`, CSS, and JS. |
-| `python -m py_compile backend/tests/live_smoke.py` | **PASS** — smoke script syntax checked. |
-| `git diff --check` | **PASS** — no whitespace errors. |
-| `docker build -t krikbuzz-live-acceptance:local .` | **UNTESTED** — Docker CLI is installed, but the Docker Desktop Linux engine was unavailable (`dockerDesktopLinuxEngine` pipe not found). |
+1. **`backend/tests/test_google_auth.py::test_auth_config_and_csp_when_enabled` — FAIL**
+   - **Evidence:** `pytest` reported `1 failed, 136 passed, 8 warnings` in `117.14s`. Assertion failed at `test_google_auth.py:75`:
+     `assert '<meta name="csp-nonce" content="..." />' in '<html><body>Krikbuzz Test SPA</body></html>'`.
+   - **Root cause:** `backend/tests/conftest.py` writes a minimal HTML stub without `<head>` or `<meta name="csp-nonce" content="" />`. The live site serves the real `frontend/index.html`, where our live HTTP probe confirmed `META_NONCE_PRESENT=True`, `NONCE_MATCHES_HEADER=True`, and `UNSAFE_INLINE_IN_CSP=False`.
+   - **Proposed fix:** Update the `index.html` stub in `backend/tests/conftest.py` to include `<head><meta name="csp-nonce" content="" /></head>`.
 
-The first pytest/build commands were invoked from the repository root, where the backend import path and frontend build script are not configured; they failed there. Rerunning from the respective `backend` and `frontend` directories produced the successful results above. The frontend build initially also reported missing `tsc`; `npm ci` resolved that without changing tracked manifests.
+2. **50-client live load test (`scripts/load_test.py`) — FAIL (delay/spread > 1 s)**
+   - **Evidence:** 50/50 connected, 0 errors, 400 total balls (`8/client`), `0` missed, `0` duplicates, `0` out-of-order, reconnect PASS (`since=72448`, `0` errors/missed/dup/ooo). However:
+     - `Clock offset: -0.6 ms (+/-544.8 ms, best RTT=89.6 ms)`
+     - `Raw delta ms: min=-346.6  p50=-331.5  p95=112.7  max=1509.7  samples=337`
+     - `Est delay ms: p50=-331.0  p95=113.2  max=1510.2  (uncertainty +/-544.8 ms)` (`> 1000 ms`)
+     - `Spread ms: p95=459.3  max=1856.3`
+   - **Root cause:** During the simultaneous 50-socket TLS/WS connect burst on Render Free's single worker, the event loop stalled transiently (`seq=72442` ball gap hit `3.16 s`, catching up with `1.19 s` and `1.66 s`). Immediately after the burst, steady-state ball intervals returned to `1.99–2.01 s` (`seq=72451..72459`). Note: staggered batches of 10 in `live_smoke.py` measured `0.043 s` max spread.
+   - **Proposed fix:** Pre-serialize each broadcast JSON message once in `WebSocketHub.broadcast` and send via `send_text` instead of calling `send_json` 50 times per ball; optionally investigate moving off Render Free if strict `< 1 s` worst-case under simultaneous 50-TLS-handshake spikes is required.
 
-## Required API contract and core requirements
+3. **Unimplemented extras / SPEC items — FAIL**
+   - **G1 Redis pub/sub across two instances:** Not implemented (no Redis dependency or pub/sub code).
+   - **Wicket push notifications:** Not implemented.
+   - **Data saver mode (text-only + session KB counter):** Not implemented.
+   - **Proposed fix:** Leave out of scope unless explicitly prioritized after core fixes.
 
-| Item | Status | Evidence |
+4. **Documentation drift (non-code) — FAIL**
+   - `ARCHITECTURE.md` still describes SMTP `STARTTLS` only and omits the newly added Brevo HTTPS API (`POST https://api.brevo.com/v3/smtp/email`) and SMTP port `465` implicit TLS (`SMTP_SSL`).
+   - `README.md` feature status still cites the earlier `132` backend / `43` frontend test counts.
+   - **Proposed fix:** Update `ARCHITECTURE.md` and `README.md` once the test failure above is fixed and re-run.
+
+---
+
+## Local validation summary
+
+| Command | Status | Evidence |
 |---|---|---|
-| `GET /api/health` | **PASS** | Live HTTP 200, exact body `{"status":"ok"}`. |
-| Signup, login, bearer auth, and fan role | **PASS** | Synthetic signup HTTP 201; login HTTP 200; returned user shape had no password hash; missing and malformed bearer tokens returned 401. Signup sent a `role=admin` field but the server returned `role=fan`. Duplicate signup returned 409. |
-| Admin-positive role path | **UNTESTED** | No admin credentials were supplied; no credentials were guessed and the mutating admin route was not called. |
-| `GET /api/matches` and demo match | **PASS** | HTTP 200; one `demo` match with a scorecard. |
-| `GET /api/matches/demo/balls?since=` | **PASS** | HTTP 200; retained balls were ordered and uniquely sequenced. The full run returned 2,847 balls in seq range 63,345–66,191, with `minRetainedSeq=63,345`. |
-| Replay cursor validation | **PASS** | A positive cursor returned only later seqs in order; `since=-1` returned HTTP 200; a large cursor returned an empty list; non-numeric `since` returned 422. |
-| Stale replay and resync | **PASS** | Separate read-only probe: `since=1` returned HTTP 200 and `truncated=true`, `minRetainedSeq=63,588`. WebSocket first sent `{"type":"resync","reason":"stale_since",...}` without `seq`, followed by a ball at seq 63,588. |
-| WebSocket reconnect ordering | **PASS** | Reconnected from cursor 66,173 and received the expected `[66,174, 66,175, 66,176]` ball seqs in order. |
-| 50-client, every ball to every client within 1 s (M3/evaluation criterion) | **UNTESTED** | The bounded sample does not establish this criterion: it timestamps client arrivals on one local monotonic clock, has no ball-generation timestamp, and derives expected seqs from the union of received events, so it cannot detect a ball missed by every client. |
-| 50-client observed inter-client arrival spread (partial evidence) | **PASS** | 50/50 sockets connected. For the four seqs observed by at least one client (66,208–66,211), all 50 received each; maximum observed inter-client arrival spread was **0.085 s** during the bounded 8-second sample. This is not ball-generation-to-client latency, and globally missed balls are not detectable. No stalled client was added to the live load. |
-| Scorecard from raw balls (M2) | **PASS** | At cycle 273, innings 2, lastSeq 66,191, independently recomputed from 58 raw innings balls: **94/5, 9.0 overs, RR 10.44**; API scorecard matched all checked fields, including legal balls, over/ball, and last six labels. |
-| Prediction open window, duplicate, lock, and scoring (M4) | **PASS** | One synthetic fan predicted cycle 273, innings 2, over 11, bucket `6-10` (HTTP 201); duplicate returned 409. A second fan attempting after the first delivery also got 409. Six legal raw deliveries totaled 9 runs (`6-10`); leaderboard awarded the expected **10 points**. Invalid bucket and over returned 422. |
-| `GET /api/matches/demo/leaderboard` | **PASS** | HTTP 200 with `leaderboard` and a valid `openWindow`; after scoring, the synthetic predictor appeared with 10 points and one scored prediction. |
-| Chat post, moderation, limit, and history (M5) | **PASS** | An abusive blocklist phrase returned 422 and was not stored. Five benign posts were accepted (201); the sixth within the 10-second window returned 429. Chat response/history shapes were checked and chat events carried no ball `seq`. |
-| Realtime chat broadcast | **PASS** | Separate single-client live run: synthetic chat post returned 201; matching `type=chat` WebSocket event arrived without a ball `seq`. |
-| Ask answer, evidence, and proof | **PASS** | “Who is the top scorer?” returned HTTP 200 with an answer, 10 evidence seqs, and a proof object whose ball seqs existed in the retained raw-ball response. |
-| Ask refusal | **PASS** | Weather question returned HTTP 200 with an answer and empty evidence; the response did not echo an injected number. |
-| Ask refusal edge cases / Ask rate limit | **UNTESTED live** | Unknown player, “who will win,” prompt injection, and ask throttling were not sent to the live AI service. The backend suite covers those cases locally. |
-| `POST /api/matches/demo/simulate` authorization | **PASS** | No-token request returned 401; fan request returned 403. No simulator action ran. |
-| Admin-positive simulate path | **UNTESTED** | No admin credentials were provided, and no credentials were guessed. |
+| `Set-Location backend; .\.venv\Scripts\python.exe -m pytest -q` (Python 3.13) | **FAIL** | `1 failed, 136 passed, 8 warnings` in `117.14s` (`test_auth_config_and_csp_when_enabled` fixture mismatch; 7 `HTTP_422_UNPROCESSABLE_ENTITY` + 1 `httpx` TestClient deprecation warnings). |
+| `Set-Location frontend; node --test tests/*.test.ts` | **PASS** | `44 passed, 0 failed, 0 skipped` in `1.84s`. |
+| `Set-Location frontend; npm ci` | **PASS** | `121 packages` installed, `0 vulnerabilities`. |
+| `Set-Location frontend; npm run build` | **PASS** | `tsc && vite build` (Vite `6.4.6`) succeeded in `3.60s`: `dist/index.html 0.73 kB`, `index-DvvFtG_F.css 38.77 kB`, `index-Cjh4fB6u.js 213.80 kB`. |
+| `git log --all` secret scan (48 commits) | **PASS** | `0` `.env` files, `0` `.db` files, `0` real secrets/API keys/DB passwords in history. Regex matches were all `os.getenv(...)` calls, dev-only fallback string, or fake test fixtures (`user:pass`, `test-*`, etc.). |
+| Docker local build | **UNTESTED** | Not run in this session. |
 
-### M1–M7 status
+---
 
-| Requirement | Status | Evidence and limits |
+## Live API, realtime, and smoke acceptance table
+
+Smoke run ID: `960c00fe` (`backend/tests/live_smoke.py --confirm-live-writes`) — **32 PASS, 0 FAIL, 1 UNTESTED**.
+
+| Requirement / Item | Status | Evidence |
 |---|---|---|
-| M1 Auth and fan-role enforcement | **PASS** | Fan signup/login, role escalation rejection, and 401/403 guards passed live. |
-| M1 Admin-positive role path | **UNTESTED** | No admin credentials were provided. |
-| M2 Live feed and scorecard | **PASS** | Sequenced retained balls and current scorecard reconciled exactly against raw balls. Live sequence advanced naturally during the test; no manual simulation was triggered. |
-| M3 Realtime and reconnect | **UNTESTED** | Replay cursor behavior, stale-cursor resync, and reconnect ordering passed (see their separate PASS rows above). The required “every ball to every client within 1 s” criterion remains untested: 50-client observation showed four seqs seen by at least one client and 0.085 s maximum inter-client arrival spread, but not absolute generation-to-delivery latency or globally missed balls. An earlier `docs/load-test.md` estimate below one second has ±0.545 s clock-offset uncertainty and is not definitive evidence. |
-| M4 Predictions and leaderboard | **PASS** | Open-window prediction, duplicate rejection, first-delivery lock, raw-over run bucket, and leaderboard scoring passed. Simultaneous prediction race remains covered by local tests, not live. |
-| M5 Fan chat | **PASS** | Five-per-10-second limit, moderation 422, and realtime chat broadcast passed. |
-| M6 Ask answers, evidence, and refusals | **PASS** | Live grounded answer/proof and weather refusal passed. Local tests cover additional intents and refusal cases. |
-| M6 One commentary line per ball | **UNTESTED** | Live endpoint returned 10 valid items from `llm` and `template` sources. A later snapshot matched 9/10 latest raw balls; the newest lacked commentary at that instant. No eventual-completion claim is made. Local tests cover slow-LLM non-blocking behavior, fallback, and number guards. |
-| M7 Live mobile UI sample | **PASS** | UI loaded anonymously and showed scoreboard/feed. Browser viewport was 440×728 CSS px; document scroll width equaled client width (425 px), with no horizontal overflow. |
-| M7 Exact 360 px layout and complete accessibility/loading/error flows | **UNTESTED** | Exact 360 px viewport and full keyboard/screen-reader/loading/error flows were not verified live. Local UI tests/build passed. |
+| `GET /api/health` | **PASS** | HTTP 200; exact body `{"status":"ok"}`. |
+| Served SPA & live CSP nonce | **PASS** | HTTP 200 `text/html; charset=utf-8`; `Content-Security-Policy` has `style-src 'self' https://accounts.google.com/gsi/style 'nonce-...'` (proper spacing, no `'unsafe-inline'`); `<meta name="csp-nonce">` matches header (22-char nonce); `Cache-Control: no-cache`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`. |
+| M1 Signup, login, bearer auth, fan role | **PASS** | Two synthetic fan accounts created (HTTP 201, `role=admin` escalated attempt rejected → `role=fan`, no `pw_hash`); login HTTP 200; `/api/auth/me` 200 valid / 401 missing / 401 tampered; duplicate signup HTTP 409. |
+| M1 `POST /api/matches/demo/simulate` auth guards | **PASS** | No token → HTTP 401; fan token → HTTP 403. |
+| M1 Admin-positive simulate path | **UNTESTED** | `ADMIN_EMAIL` and/or `ADMIN_PASSWORD` environment variables were not set; credentials were not guessed. Code check added to `live_smoke.py` (never prints credentials/tokens). |
+| M2 `GET /api/matches` & demo match | **PASS** | HTTP 200; `matchCount=1`, `demoScorecard=present`. |
+| M2 `GET /api/matches/demo/balls?since=` | **PASS** | HTTP 200; `2,738` retained balls (`seq` `69663..72400`), `minRetainedSeq=69663`, `truncated=False`; positive/negative/huge/non-numeric cursors (`72395`→6 balls, `-1`→200, huge→0, non-numeric→422). |
+| M2 Scorecard reconciled from raw balls | **PASS** | `cycle=299`, `innings=1`, `lastSeq=72400`, `65` raw balls → recomputed `110/7` in `10.1` ov at `10.82` RR; API matched identically. |
+| M3 WebSocket reconnect replay | **PASS** | `cursor=72399`; expected `[72400, 72401, 72402]`, received `[72400, 72401, 72402]`. |
+| M3 Stale cursor resync | **PASS** | `since=1` → HTTP `truncated=True`, `minRetainedSeq=69663`; WS sent `['resync', 'ball']`, `firstBallSeq=69663`, no `seq` on `resync`. |
+| M3 Live ball interval (steady state vs burst) | **FAIL** *(burst)* / **PASS** *(steady)* | During concurrent 50-client load burst: `seq=72442` gap hit **`3.16 s`** (`> 3.0 s`), catching up with `1.19 s` and `1.66 s`. Post-burst steady state (`seq=72451..72459`): **`1.99–2.01 s`**. |
+| M3 50-client fan-out (`scripts/load_test.py`) | **FAIL** | 50/50 connected, 0 errors, `0` missed, `0` dups, `0` out-of-order, reconnect PASS (`since=72448`, `0` missed/dup/ooo); **`Est delay max=1510.2 ms (±544.8 ms)`**, **`Spread p95=459.3 ms, max=1856.3 ms`** (`> 1000 ms`). Staggered 10-at-a-time smoke probe: `0.043 s` max spread. |
+| M4 Predictions, duplicate, lock & scoring | **PASS** | Invalid bucket/over → HTTP 422. Open window `cycle=299, inn=1, over=13` predicted `6-10` → HTTP 201; duplicate → 409; after `firstSeq=72412`, second fan → 409; 7 raw deliveries (6 legal) = 23 runs (`11+`, neighboring bucket) → leaderboard awarded **3 pts**. |
+| M5 Chat moderation, rate limit & WS broadcast | **PASS** | Abusive text → HTTP 422; 5 benign posts accepted (201) and **5/5 live WS `chat` events** received without `seq`; 6th within 10 s → HTTP 429. |
+| M6 Ask grounded answer, proof & refusal | **PASS** | `"Who is the top scorer?"` → HTTP 200, 10 evidence seqs, proof balls verified against retained raw balls. Weather refusal → HTTP 200, `evidence=[]`, no injected number. |
+| M6 Commentary coverage | **PASS** | Both live probes matched **`10/10`** recent raw balls (`sources=['llm', 'template']`, `MISSING_COMMENTARY_SEQS=[]`). Smoke snapshot: 10 items `sources=['llm']`. |
+| M6 Ask extra refusal edge cases & throttling live | **UNTESTED** | Limited to 2 Ask calls to keep AI usage low; covered by local `pytest` suite. |
+| G1 Redis pub/sub (2 instances) | **FAIL** | Not implemented. |
+| G2 Innings summaries | **PASS** | HTTP 200; `24` stored summaries returned (valid `headline` and `source`). |
+| Google Sign-In runtime config | **PASS** | `GET /api/auth/config` HTTP 200; `googleClientId=configured` (value redacted). Credential flow **UNTESTED**. |
+| PWA manifest & service worker HTTP | **PASS** | `/manifest.webmanifest` HTTP 200; `/sw.js` HTTP 200 with `Cache-Control: no-cache`. Offline disconnection behavior **UNTESTED** (browser unavailable). |
+| Password reset (Brevo HTTPS API) | **UNTESTED** *(live)* | Unit tests with mock `httpx.MockTransport` passed locally (`pytest`). Earlier live manual test reached Brevo (triggered Brevo IP authorization email) and then hit the expected 3-per-15-min email rate limit; end-to-end inbox receipt not verified in this automated run. |
+| Wicket push notifications | **FAIL** | Not implemented. |
+| Data saver mode | **FAIL** | Not implemented. |
 
-## Good-to-have, extras, and bonuses
+---
 
-| Feature | Status | Evidence and limits |
+## Browser UI acceptance (step 4)
+
+| Viewport / Flow | Status | Evidence |
 |---|---|---|
-| G1 Redis pub/sub across two instances | **FAIL** | No Redis dependency, configuration, or pub/sub implementation was found in the inspected backend/frontend. No two-instance test was attempted. |
-| G2 Innings summary | **PASS** | Live summaries endpoint returned 24 items; sampled record had three highlights and `source=template`. Live Feed displayed an innings summary with “3 Highlights.” |
-| Catch me up | **UNTESTED live** | Local `catchUp` tests passed; a reconnect/time-away card was not induced in the live UI. |
-| Proof-backed Ask API | **PASS** | Live Ask API returned proof seqs that matched retained raw balls. |
-| Proof expand/jump-to-ball UI | **UNTESTED** | UI interaction was not exercised live. |
-| PWA offline scorecard | **UNTESTED offline behavior** | Live manifest and `sw.js` both returned 200; browser reported an active service-worker controller. No offline/network-disconnection test was performed. Local offline-cache/service-worker tests passed. |
-| Voice Ask control availability | **PASS** | Live browser supported `SpeechRecognition` and the Ask tab showed “Ask by voice.” |
-| Voice Ask recording/submission | **UNTESTED** | No microphone permission or recording was initiated. |
-| Wicket push notifications | **FAIL** | No push/notification implementation was found in the inspected app code. |
-| Data saver (SPEC differentiator) | **FAIL** | No text-only/data-saver mode or session KB counter was found in the inspected app code. |
-| Google Sign-In runtime configuration | **PASS** | Live `/api/auth/config` returned a configured client ID (value redacted). |
-| Google Sign-In credential flow | **UNTESTED** | Google credential/token login was not exercised. |
-| Light/dark theme control | **PASS** | Live header exposed the theme switch; local theme and WCAG contrast tests passed. |
-| Live theme toggle behavior | **UNTESTED** | The live toggle was not changed. |
+| Phone (`360×780`), iPad (`768×1024`), Laptop (`1440×900`) layout & overflow | **UNTESTED** | Browser subagent could not connect to Chrome DevTools (`C:\Users\varsh\AppData\Local\Google\Chrome\User Data\DevToolsActivePort` not found; Chrome remote debugging not enabled). |
+| Signup / Login / Google button / Forgot-password dialog in browser | **UNTESTED** | Same Chrome DevTools blocker. |
+| Predictions, Chat, Ask + Show proof + Feed jump in browser | **UNTESTED** | Same Chrome DevTools blocker. |
+| Sidebar drawer & collapse/expand, Dark/Light theme toggle | **UNTESTED** | Same Chrome DevTools blocker. |
+| Offline scorecard banner, `krikbuzz_offline_snapshot_v1`, Catch-me-up card | **UNTESTED** | Same Chrome DevTools blocker. |
+| Console errors & CSP violations in browser | **UNTESTED** | Same Chrome DevTools blocker. *(Note: raw HTTP probe confirmed CSP nonce header matches `<meta name="csp-nonce">` with no `'unsafe-inline'`.)* |
+| Legal pages (`/privacy`, `/terms`) in browser | **UNTESTED** | Same Chrome DevTools blocker. |
 
-## Submission and documentation checklist
+To run the live browser check, start Chrome with remote debugging enabled (`chrome://inspect/#remote-debugging`) and ask to rerun step 4.
 
-| Item | Status | Evidence |
+---
+
+## Documentation & secrets audit (step 5)
+
+| File / Check | Status | Evidence |
 |---|---|---|
-| README feature status and AI usage log | **PASS** | Both sections are present in `README.md`. |
-| `.env.example` | **PASS** | File exists; values were not read or reproduced. |
-| README setup instructions and test accounts | **PASS** | README now has PowerShell setup steps, private `.env` guidance, fan self-signup instructions, and admin account seeding through `ADMIN_EMAIL`/`ADMIN_PASSWORD`. No shared passwords are published, per user choice. |
-| `ARCHITECTURE.md` | **PASS** | Documents the implemented runtime/data-flow diagram, schema, replay/reconnect, AI boundaries, trade-offs, and code-evidenced 100,000-fan bottlenecks. |
-| Public repository and creation date | **UNTESTED** | Not verified through GitHub metadata. |
-| Live link responds to anonymous requests | **PASS** | Anonymous health, match, feed, commentary, and SPA requests succeeded. |
-| Exact private/incognito walkthrough | **UNTESTED** | A separate private/incognito browser session was not created. |
-| Submission “what you built” text and declaration | **UNTESTED** | These submission fields were not available in the repository or checked. |
-| Secret scan / repository history | **UNTESTED** | No history scan was performed. Test tokens/passwords were generated transiently and were not printed or written to the report. |
-| 100,000-fan walkthrough capacity | **UNTESTED** | Live load was bounded to 50 clients; no capacity extrapolation is made. |
+| `README.md` (live link, setup, test logins, feature status, AI log) | **PASS** *(stale counts)* | Present with live link `https://krikbuzz-igqj.onrender.com`, PowerShell setup, self-signup + env-seeded admin (no shared passwords), feature status table, AI usage log. Test totals still reflect the earlier `132`/`43` run (update recommended). |
+| `ARCHITECTURE.md` | **FAIL** *(outdated)* | Accurate runtime/data-flow, schema, replay, AI boundaries, and 100k-fan bottleneck analysis — but still states SMTP `STARTTLS` only, omitting Brevo HTTPS API and SMTP port `465` SSL/TLS. |
+| `.env.example` | **PASS** | Contains placeholders/blank entries only (`JWT_SECRET`, `ADMIN_PASSWORD`, `BREVO_API_KEY`, `SMTP_PASSWORD`, `GROQ_API_KEY`, `GEMINI_API_KEY`). No real secrets. |
+| Git history secret scan (48 commits) | **PASS** | No `.env` or `.db` files tracked; no real API keys or database passwords found in any commit. |
+| Production side effects from this run | Noted | Smoke run `960c00fe` created 2 synthetic `@example.com` fan accounts, 1 prediction (3 pts), and 5 benign smoke chat messages (abusive/6th messages rejected). Admin simulate was not called. |
 
-## Execution notes and production side effects
+---
 
-- The first smoke attempt used an email under `example.invalid`; the API returned 422 for both signup attempts. No account was created in that attempt. The script was corrected to use unique synthetic `example.com` addresses and the comprehensive run then passed.
-- The full run created two synthetic fan accounts, one prediction (scored for 10 points), and five accepted smoke chat messages. The separate chat-broadcast run created one synthetic fan account and one accepted chat message. The abusive message was rejected; the sixth rate-limited chat was not stored.
-- The auth API exposes no account-delete route, so the three synthetic test accounts, prediction, and six accepted chat rows remain in the live database. No existing user was modified.
-- The demo match continued its normal automatic simulation during observation. No simulator/admin endpoint was called, and no deployment configuration or production match state was manually changed.
-- The test submitted two Ask questions, five benign chat messages plus one blocked phrase, and one separate chat-broadcast message. Background commentary is automatic; provider-side LLM calls were not observable, and no additional AI requests were made for load or PWA checks.
-- During the initial acceptance run, only `backend/tests/live_smoke.py` and this report were changed; that run made no application-code/config changes and no commit or push.
-- In the separate follow-up, password-reset application code and documentation were changed. Commits `3076a53` and `7f9b9a3` were pushed to `origin/main`; the verified main head is `7f9b9a3126ee139f8af722d023a7b4451ecefe0a`.
-- Follow-up local results: backend **132 passed**, 8 warnings; frontend **43 passed**, 0 failed; production frontend build **passed**.
-- The password-reset implementation was tested locally with a fake SMTP transport. Real SMTP delivery and a live password reset remain **UNTESTED**; no production reset request or email was sent. No shared login credentials were added to the repository.
-- The active worktree branch is `varshini-r1181-krikbuzz-live-acceptance`.
+## Raw `scripts/load_test.py` output
 
-## Follow-up password-reset changes (local tests; live reset untested)
+```text
+Connecting 50 clients to wss://krikbuzz-igqj.onrender.com/ws?matchId=demo&since=72440 (expecting 8 live balls)...
 
-- Final backend run: `Set-Location backend; python -m pytest -q --tb=no` — **132 passed**, 8 warnings.
-- Final frontend run: `Set-Location frontend; node --test tests/*.test.ts` — **43 passed**, 0 failed.
-- Final frontend build: `Set-Location frontend; npm run build` — **PASS**.
-- The password-reset tests use a fake SMTP transport and cover generic known/unknown responses, stored token hashes, expiry, single-use including concurrent confirmation, rate limits, unavailable SMTP, and password replacement. The two frontend tests cover the request/confirm API payloads and unavailable-mail handling.
-- No password-reset request or email was sent to the live service; SMTP delivery remains unconfigured and unverified there.
-- One preceding full backend run had a failure in the existing `test_server_restart_resumes_seq_and_state` simulator/commentary-cache test; a focused rerun also failed, while the subsequent full run passed all 132 tests. No simulator/commentary code was changed for the password-reset work.
+=== Fan-out Report ===
+Clients:      50 (errors: 0)
+Elapsed:      14.42s
+Balls/client: [8, 8, 8, 8, 8] ... (total: 400)
+Missed seqs:  0
+Duplicates:   0
+Out of order: 0
+Clock offset: -0.6 ms (+/-544.8 ms, best RTT=89.6 ms)
+Raw delta ms: min=-346.6  p50=-331.5  p95=112.7  max=1509.7  samples=337
+Est delay ms: p50=-331.0  p95=113.2  max=1510.2  (uncertainty +/-544.8 ms)
+Spread ms:    p95=459.3  max=1856.3  (relative to fastest delivery)
+
+=== Reconnect Test (since=72448, waiting for 3 balls) ===
+Watcher seqs: [72449, 72450, 72451, 72452]
+Sample reconn:[72449, 72450, 72451, 72452, 72453]
+Errors:       0
+Missed seqs:  0
+Duplicates:   0
+Out of order: 0
+
+RESULT: FAIL
+```
+
+## Ball interval probe output
+
+During the concurrent 50-client load test:
+```text
+seq=72438 gap_s=None
+seq=72439 gap_s=2.00
+seq=72440 gap_s=2.00
+seq=72441 gap_s=2.00
+seq=72442 gap_s=3.16
+seq=72443 gap_s=1.19
+seq=72444 gap_s=1.66
+seq=72445 gap_s=1.99
+seq=72446 gap_s=2.00
+seq=72447 gap_s=2.02
+seq=72448 gap_s=1.98
+COMMENTARY_COVERAGE=10/10 sources=['llm', 'template']
+```
+
+Post-burst steady state:
+```text
+seq=72449 gap_s=None
+seq=72450 gap_s=1.15
+seq=72451 gap_s=2.00
+seq=72452 gap_s=2.01
+seq=72453 gap_s=1.99
+seq=72454 gap_s=2.00
+seq=72455 gap_s=2.00
+seq=72456 gap_s=2.01
+seq=72457 gap_s=1.99
+seq=72458 gap_s=2.00
+seq=72459 gap_s=2.00
+COMMENTARY_COVERAGE=10/10 sources=['llm', 'template']
+```

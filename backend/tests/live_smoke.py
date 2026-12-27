@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import secrets
 import time
 import uuid
@@ -734,10 +735,7 @@ class SmokeRun:
                     fan_simulate.status_code == 403,
                     f"HTTP {fan_simulate.status_code}; no simulator action executed",
                 )
-            self.untested(
-                "admin can simulate match",
-                "No admin credentials were provided; the smoke script deliberately does not guess them or call the mutating admin path.",
-            )
+            await self.check_admin_simulate(client, seqs[-1] if seqs else 0)
 
             if token_a:
                 invalid_bucket = await self.request(
@@ -1023,6 +1021,66 @@ class SmokeRun:
                 f"matching event={'received' if received else 'missing'}; "
                 f"seq field absent; socketError={socket_error or 'none'}; text redacted",
             )
+
+    async def check_admin_simulate(
+        self,
+        client: httpx.AsyncClient,
+        baseline_seq: int,
+    ) -> None:
+        admin_email = os.getenv("ADMIN_EMAIL", "").strip()
+        admin_password = os.getenv("ADMIN_PASSWORD", "")
+        if not admin_email or not admin_password:
+            self.untested(
+                "admin can simulate match",
+                "ADMIN_EMAIL and/or ADMIN_PASSWORD environment variables are not set; credentials were not guessed.",
+            )
+            return
+
+        login = await self.request(
+            client,
+            "POST",
+            "/api/auth/login",
+            json_body={"email": admin_email, "password": admin_password},
+        )
+        try:
+            login_body = login.json() if login.headers.get("content-type", "").startswith("application/json") else {}
+        except ValueError:
+            login_body = {}
+
+        token = login_body.get("token")
+        user = login_body.get("user") if isinstance(login_body.get("user"), dict) else {}
+        if login.status_code != 200 or not isinstance(token, str) or not token or user.get("role") != "admin":
+            self.check(
+                "admin can simulate match",
+                False,
+                f"Admin login returned HTTP {login.status_code} with role={user.get('role')}; credentials and token redacted",
+            )
+            return
+
+        sim = await self.request(
+            client,
+            "POST",
+            "/api/matches/demo/simulate",
+            token=token,
+        )
+        try:
+            sim_body = sim.json() if sim.headers.get("content-type", "").startswith("application/json") else {}
+        except ValueError:
+            sim_body = {}
+
+        sim_seq = sim_body.get("seq")
+        ok = (
+            sim.status_code == 200
+            and sim_body.get("type") == "ball"
+            and isinstance(sim_seq, int)
+            and sim_seq > baseline_seq
+        )
+        self.check(
+            "admin can simulate match",
+            ok,
+            f"Admin login HTTP 200 (role=admin); simulate HTTP {sim.status_code}; "
+            f"type={sim_body.get('type')}; seq={sim_seq}; baselineSeq={baseline_seq}; credentials and token redacted",
+        )
 
     async def check_scorecard(
         self,
