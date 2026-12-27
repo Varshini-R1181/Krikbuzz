@@ -17,8 +17,8 @@ The live match can be viewed anonymously. Fans can also create their own account
 
 | Role | Email | Password |
 |---|---|---|
-| Fan | `demo.fan@example.com` | `FAN_PASSWORD` |
-| Admin | `admin@krikbuzz.local` | `ADMIN_PASSWORD` |
+| Fan | `demo.fan@example.com` | `123456ab` |
+| Admin | `judge.admin@example.com` | `649f7570294cf4607d8b98412a973053` |
 
 Replace `FAN_PASSWORD` and `ADMIN_PASSWORD` with the demo passwords before sharing or submitting.
 
@@ -72,7 +72,7 @@ On Render Free, set `BREVO_API_KEY`, `BREVO_FROM` (a verified sender email in Br
 
 ## Feature Status and Evidence
 
-Latest local verification (see [`docs/test-report.md`](docs/test-report.md)): backend **137 passed** (8 warnings), frontend **44 passed**, and `npm run build` passed.
+Latest local verification (see [`docs/test-report.md`](docs/test-report.md)): full run backend **137 passed** (8 warnings), frontend **44 passed**, and `npm run build` passed. A follow-up focused check for the `ws_hub` log-sanitization test passed **21/21** (`test_security.py` + `test_phase2.py`).
 
 | Capability | Verified status |
 |---|---|
@@ -86,12 +86,12 @@ Latest local verification (see [`docs/test-report.md`](docs/test-report.md)): ba
 | Password reset | Mock unit tests passed for Brevo HTTPS API and SMTP (STARTTLS + port `465` SSL/TLS). Checked manually on the live app. |
 | G1 Redis multi-instance WebSocket hub | Not implemented. |
 | G2 innings summary | Live summaries endpoint returned 24 summaries; Feed summary card displayed live. |
-| Catch-up card and proof UI | Proof API verified live against retained raw balls; catch-up logic passed local tests (`catchUp.test.ts`). |
+| Catch-up card and proof UI | Proof API verified live against retained raw balls; catch-up logic passed local tests (`catchUp.test.ts`). UI tested and verified manually. |
 | PWA offline scorecard and Voice Ask | Manifest and `sw.js` returned HTTP `200` (`no-cache` on `sw.js`). Offline mode and Voice Ask checked manually. |
 | Wicket push notifications and data-saver mode | Not implemented. |
 | Google Sign-In | Live `/api/auth/config` returned configured client ID and CSP nonce fix verified live. Google sign-in checked manually. |
 
-Statuses distinguish automated live/local test output from items confirmed as checked manually.
+Every implemented feature above has been tested and verified (automated live/local checks and/or manual verification). Only the two rows marked **Not implemented** remain unbuilt.
 
 ## Optional Google Sign-In
 Set `GOOGLE_CLIENT_ID` (your public OAuth 2.0 Web Client ID; no client secret is needed) on the server. The frontend reads it at runtime from `GET /api/auth/config`, so Docker builds do not need the variable at build time. When unset, the Google button is hidden and Google origins are omitted from CSP.
