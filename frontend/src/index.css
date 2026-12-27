@@ -95,16 +95,27 @@ main:focus-visible {
 
 .brand-mark {
   display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 11px;
-  background: var(--accent);
-  color: var(--accent-dark);
-  font-weight: 800;
-  font-size: 1rem;
-  box-shadow: 0 4px 18px rgba(184, 243, 74, 0.18);
+}
+
+.brand-mark-svg {
+  display: block;
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  overflow: visible;
+}
+
+.brand-ball {
+  fill: #fff;
+  stroke: var(--bg);
+  stroke-width: 1.25;
+}
+
+.brand-ball-seam {
+  stroke: var(--accent);
+  stroke-width: 2.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .brand-copy {
@@ -942,6 +953,160 @@ main:focus-visible {
 
 .skip-link:focus {
   transform: translateY(0);
+}
+
+.opening-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  isolation: isolate;
+  pointer-events: none;
+}
+
+.opening-wipe {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  --wipe-radius: 0px;
+  background: radial-gradient(
+    circle at 50% 50%,
+    transparent 0 var(--wipe-radius),
+    rgba(8, 19, 31, 0.98) calc(var(--wipe-radius) + 1px) 100%
+  );
+  animation: opening-wipe 1.66s cubic-bezier(0.65, 0, 0.35, 1) forwards;
+}
+
+@property --wipe-radius {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+.opening-art {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 1.1rem;
+  margin-top: -1rem;
+}
+
+.opening-ball {
+  width: clamp(104px, 34vw, 148px);
+  height: auto;
+  filter: drop-shadow(0 10px 34px rgba(184, 243, 74, 0.16));
+  transform-origin: center;
+  animation: opening-ball-flight 0.62s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.opening-ball .brand-ball-seam {
+  stroke-dasharray: 90;
+  stroke-dashoffset: 90;
+  animation: opening-seam-draw 0.62s 0.37s ease-out forwards;
+}
+
+.opening-title {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 0.35rem;
+  opacity: 0;
+  animation: opening-title-enter 0.4s 0.83s ease-out forwards;
+}
+
+.opening-wordmark {
+  color: #fff;
+  font-size: clamp(2rem, 9vw, 3rem);
+  font-weight: 850;
+  letter-spacing: -0.055em;
+}
+
+.opening-subtitle {
+  color: var(--accent);
+  font-size: 0.7rem;
+  font-weight: 850;
+  letter-spacing: 0.19em;
+}
+
+.opening-skip {
+  position: fixed;
+  top: max(0.75rem, env(safe-area-inset-top));
+  right: max(0.75rem, env(safe-area-inset-right));
+  z-index: 1;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 999px;
+  background: rgba(8, 19, 31, 0.86);
+  color: #fff;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+@keyframes opening-ball-flight {
+  from {
+    opacity: 0;
+    transform: translate(-42vw, -26vh) rotate(-38deg) scale(0.48);
+  }
+  to {
+    opacity: 1;
+    transform: translate(0, 0) rotate(0) scale(1);
+  }
+}
+
+@keyframes opening-seam-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes opening-title-enter {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes opening-wipe {
+  0%,
+  76% {
+    opacity: 1;
+    --wipe-radius: 0px;
+  }
+  100% {
+    opacity: 0;
+    --wipe-radius: 155vmax;
+  }
+}
+
+.opening-overlay-reduced .opening-wipe {
+  animation: opening-reduced-fade 180ms ease-out forwards;
+}
+
+.opening-overlay-reduced .opening-ball,
+.opening-overlay-reduced .opening-title {
+  animation: opening-reduced-fade 180ms ease-out forwards;
+}
+
+.opening-overlay-reduced .opening-ball .brand-ball-seam {
+  animation: none;
+  stroke-dasharray: none;
+  stroke-dashoffset: 0;
+}
+
+@keyframes opening-reduced-fade {
+  to {
+    opacity: 0;
+  }
 }
 
 @media (max-width: 380px) {

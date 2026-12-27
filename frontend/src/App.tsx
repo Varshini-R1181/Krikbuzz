@@ -8,6 +8,8 @@ import LegalPage from "./components/LegalPage";
 import PredictTab from "./components/PredictTab";
 import Scoreboard from "./components/Scoreboard";
 import TableTab from "./components/TableTab";
+import BrandMark from "./components/BrandMark";
+import OpeningIntro from "./components/OpeningIntro";
 import { resolveRoute, routePath, type AppRoute } from "./lib/routes";
 import {
   fetchAuthConfig,
@@ -610,14 +612,13 @@ function MatchApp({ onNavigate }: MatchAppProps) {
 
   return (
     <div className="app-shell">
+      <OpeningIntro />
       <header className="top-bar">
         <a className="skip-link" href="#main-content">
           Skip to match content
         </a>
         <div className="brand">
-          <span className="brand-mark" aria-hidden="true">
-            K
-          </span>
+          <BrandMark />
           <span className="brand-copy">
             <span className="brand-name">Krikbuzz</span>
             <span className="brand-kicker">LIVE MATCH CENTRE</span>
