@@ -26,7 +26,9 @@ export default function Scoreboard({
     <section className="scoreboard" aria-label="Live scoreboard">
       <div className="scoreboard-top">
         <span className="match-pill">
-          {scorecard ? `T20 · Cycle ${scorecard.cycle}` : "T20 · Demo"}
+          {scorecard
+            ? `Demo match · replay · Cycle ${scorecard.cycle}`
+            : "Demo match · replay"}
         </span>
         <span
           className={`conn-badge conn-${connectionStatus}`}

@@ -1,4 +1,4 @@
-import { formatOverBall, getBallBadge } from "../lib/live";
+import { cleanCommentaryPunctuation, formatOverBall, getBallBadge } from "../lib/live";
 import type { BallMessage, CommentaryItem, InningsSummary } from "../lib/types";
 
 interface FeedTabProps {
@@ -114,7 +114,6 @@ export default function FeedTab({
                   <span className={`outcome-label outcome-${badge.tone}`}>
                     {badge.textLabel}
                   </span>
-                  <span className="seq-tag">#{ball.seq}</span>
                 </div>
                 <p className="ball-matchup">
                   {ball.bowler} to {ball.striker}
@@ -128,7 +127,9 @@ export default function FeedTab({
                   <p className="ball-detail">Extra delivery · ball to be re-bowled</p>
                 )}
                 {commentaryBySeq[ball.seq] && (
-                  <p className="ball-commentary">{commentaryBySeq[ball.seq].text}</p>
+                  <p className="ball-commentary">
+                    {cleanCommentaryPunctuation(commentaryBySeq[ball.seq].text)}
+                  </p>
                 )}
               </div>
             </article>

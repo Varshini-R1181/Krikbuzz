@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   advanceCursorFromBalls,
   calcBackoffMs,
+  cleanCommentaryPunctuation,
   formatOverBall,
   getBallBadge,
   getShortBallTone,
@@ -134,4 +135,23 @@ test("isSinceStale flags cursors older than retained history", () => {
   assert.equal(isSinceStale(50, 50), false);
   assert.equal(isSinceStale(48, 50), true);
   assert.equal(isSinceStale(10, null), false);
+});
+
+test("cleanCommentaryPunctuation removes double punctuation without harming normal lines", () => {
+  assert.equal(
+    cleanCommentaryPunctuation("FOUR off Yash Gupta!."),
+    "FOUR off Yash Gupta!"
+  );
+  assert.equal(
+    cleanCommentaryPunctuation("What a shot?. Really.."),
+    "What a shot? Really."
+  );
+  assert.equal(
+    cleanCommentaryPunctuation("Dot ball from Yash Gupta to Aarav Sharma."),
+    "Dot ball from Yash Gupta to Aarav Sharma."
+  );
+  assert.equal(
+    cleanCommentaryPunctuation("SIX!! Huge hit !"),
+    "SIX! Huge hit!"
+  );
 });

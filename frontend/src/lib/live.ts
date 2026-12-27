@@ -182,3 +182,17 @@ export function pickNewerScorecard(
 export function isSinceStale(since: number, minRetainedSeq: number | null): boolean {
   return since > 0 && minRetainedSeq !== null && since < minRetainedSeq - 1;
 }
+
+/**
+ * Clean accidental double punctuation in commentary lines (e.g. "FOUR off Yash Gupta!.").
+ */
+export function cleanCommentaryPunctuation(text: string): string {
+  return text
+    .replace(/([!?])\s*\.+/g, "$1")
+    .replace(/\.\s*([!?])/g, "$1")
+    .replace(/!{2,}/g, "!")
+    .replace(/\?{2,}/g, "?")
+    .replace(/\.{2}(?!\.)/g, ".")
+    .replace(/\s+([.,!?])/g, "$1")
+    .trim();
+}
