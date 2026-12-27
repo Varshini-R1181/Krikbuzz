@@ -138,6 +138,8 @@ function MatchApp({ onNavigate }: MatchAppProps) {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [resyncNotice, setResyncNotice] = useState<string | null>(null);
   const [catchUp, setCatchUp] = useState<CatchUpSummary | null>(null);
+  const [highlightedBallSeq, setHighlightedBallSeq] = useState<number | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
 
   // Never initialize cursor from cached scorecard summary — only from cached balls actually received.
   const lastSeqRef = useRef<number>(
@@ -561,6 +563,31 @@ function MatchApp({ onNavigate }: MatchAppProps) {
     upsertSummary,
   ]);
 
+  const handleJumpToBall = useCallback((seq: number): boolean => {
+    const existsInFeed = latestBallsRef.current.some((b) => b.seq === seq);
+    if (!existsInFeed) {
+      return false;
+    }
+    setActiveTab("feed");
+    setHighlightedBallSeq(seq);
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedBallSeq(null);
+      highlightTimerRef.current = null;
+    }, 2600);
+    return true;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
   function handleAuthenticated(auth: AuthResponse) {
     setToken(auth.token);
     setUser(auth.user);
@@ -716,6 +743,7 @@ function MatchApp({ onNavigate }: MatchAppProps) {
               summaries={summaries}
               loading={ballsLoading}
               error={ballsError}
+              highlightedSeq={highlightedBallSeq}
               onRetry={() => {
                 void loadInitialBalls();
                 void loadMatch();
@@ -768,7 +796,7 @@ function MatchApp({ onNavigate }: MatchAppProps) {
 
         {activeTab === "ask" && (
           <div id="panel-ask" role="tabpanel" aria-labelledby="tab-ask">
-            <AskTab matchId={MATCH_ID} token={token} />
+            <AskTab matchId={MATCH_ID} token={token} onJumpToBall={handleJumpToBall} />
           </div>
         )}
 

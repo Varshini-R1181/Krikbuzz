@@ -1,6 +1,12 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { ApiError, askMatch } from "../lib/api";
 import {
+  describeProofLabel,
+  formatProofButtonLabel,
+  formatProofCapNotice,
+  formatProofOver,
+} from "../lib/proof";
+import {
   extractTranscript,
   getSpeechRecognitionCtor,
   mapSpeechError,
@@ -12,6 +18,7 @@ import type { AskResponse } from "../lib/types";
 interface AskTabProps {
   matchId: string;
   token: string | null;
+  onJumpToBall?: (seq: number) => boolean;
 }
 
 const SUGGESTIONS = [
@@ -21,12 +28,14 @@ const SUGGESTIONS = [
   "What happened in the last over?",
 ];
 
-export default function AskTab({ matchId, token }: AskTabProps) {
+export default function AskTab({ matchId, token, onJumpToBall }: AskTabProps) {
   const [question, setQuestion] = useState("");
   const [asking, setAsking] = useState(false);
   const [listening, setListening] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<{ question: string; response: AskResponse }[]>([]);
+  const [proofExpanded, setProofExpanded] = useState(false);
+  const [missingBallSeq, setMissingBallSeq] = useState<number | null>(null);
 
   const [speechSupported] = useState(() => getSpeechRecognitionCtor() !== null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
@@ -97,9 +106,18 @@ export default function AskTab({ matchId, token }: AskTabProps) {
     }
     setAsking(true);
     setError(null);
+    // Clear previous proof state immediately when a new question (typed or voice) is sent.
+    setProofExpanded(false);
+    setMissingBallSeq(null);
     try {
       const response = await askMatch(matchId, cleaned, token);
-      setHistory((prev) => [{ question: cleaned, response }, ...prev].slice(0, 10));
+      setHistory((prev) => {
+        const clearedPrev = prev.map((item) => ({
+          ...item,
+          response: { ...item.response, proof: undefined },
+        }));
+        return [{ question: cleaned, response }, ...clearedPrev].slice(0, 10);
+      });
       setQuestion("");
     } catch (err) {
       if (err instanceof ApiError) {
@@ -124,7 +142,7 @@ export default function AskTab({ matchId, token }: AskTabProps) {
         <span className="muted-small">Grounded stats only</span>
       </div>
       <p className="muted-copy">
-        Answers are computed directly from stored balls with supporting sequence numbers.
+        Answers are computed directly from stored balls — tap Show proof to inspect the deliveries used.
       </p>
 
       <div className="suggestion-grid" aria-label="Example questions">
@@ -205,17 +223,77 @@ export default function AskTab({ matchId, token }: AskTabProps) {
         <p className="muted-copy chat-empty">Try one of the questions above to get started.</p>
       ) : (
         <div className="ask-history" aria-live="polite">
-          {history.map((entry, idx) => (
-            <article key={`${idx}-${entry.question}`} className="ask-card">
-              <p className="ask-q">{entry.question}</p>
-              <p className="ask-a">{entry.response.answer}</p>
-              {entry.response.evidence.length > 0 && (
-                <p className="ask-evidence">
-                  Balls: {entry.response.evidence.map((seq) => `#${seq}`).join(", ")}
-                </p>
-              )}
-            </article>
-          ))}
+          {history.map((entry, idx) => {
+            const proof = idx === 0 ? entry.response.proof : undefined;
+            const capNotice = proof ? formatProofCapNotice(proof) : null;
+            const panelId = `proof-panel-${idx}`;
+            return (
+              <article key={`${idx}-${entry.question}`} className="ask-card">
+                <p className="ask-q">{entry.question}</p>
+                <p className="ask-a">{entry.response.answer}</p>
+                {proof && proof.balls.length > 0 && (
+                  <div className="proof-block">
+                    <button
+                      type="button"
+                      className="btn btn-secondary proof-toggle"
+                      aria-expanded={proofExpanded}
+                      aria-controls={panelId}
+                      onClick={() => {
+                        setProofExpanded((prev) => !prev);
+                        setMissingBallSeq(null);
+                      }}
+                    >
+                      <span>{formatProofButtonLabel(proof.total, proofExpanded)}</span>
+                      <span className="proof-chevron" aria-hidden="true">
+                        {proofExpanded ? "▲" : "▼"}
+                      </span>
+                    </button>
+
+                    {proofExpanded && (
+                      <div id={panelId} className="proof-panel">
+                        <p className="proof-summary">{proof.summary}</p>
+                        {capNotice && <p className="proof-cap-note">{capNotice}</p>}
+                        <ul className="proof-list" aria-label="Proof deliveries">
+                          {proof.balls.map((ball) => {
+                            const outcome = describeProofLabel(ball.label);
+                            const isMissing = missingBallSeq === ball.seq;
+                            return (
+                              <li key={ball.seq} className="proof-item">
+                                <button
+                                  type="button"
+                                  className={`proof-row proof-row-${outcome.tone}`}
+                                  onClick={() => {
+                                    if (!onJumpToBall) return;
+                                    const found = onJumpToBall(ball.seq);
+                                    setMissingBallSeq(found ? null : ball.seq);
+                                  }}
+                                >
+                                  <span className="proof-row-top">
+                                    <span className="proof-over">{formatProofOver(ball)}</span>
+                                    <span className={`proof-outcome outcome-${outcome.tone}`}>
+                                      {outcome.text}
+                                    </span>
+                                  </span>
+                                  <span className="proof-matchup">
+                                    {ball.bowler} to {ball.batter}
+                                  </span>
+                                </button>
+                                {isMissing && (
+                                  <p className="proof-missing-note" role="status">
+                                    This ball is older than the currently loaded feed.
+                                  </p>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </article>
+            );
+          })}
         </div>
       )}
     </section>

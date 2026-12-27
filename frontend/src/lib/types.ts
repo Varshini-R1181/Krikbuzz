@@ -152,9 +152,26 @@ export interface InningsSummary {
   source: "llm" | "template";
 }
 
+export interface ProofBall {
+  seq: number;
+  innings: number;
+  over: number;
+  ball_in_over: number;
+  batter: string;
+  bowler: string;
+  label: string;
+}
+
+export interface AskProof {
+  summary: string;
+  total: number;
+  balls: ProofBall[];
+}
+
 export interface AskResponse {
   answer: string;
   evidence: number[];
+  proof?: AskProof;
 }
 
 export type ConnectionStatus = "live" | "reconnecting" | "offline";

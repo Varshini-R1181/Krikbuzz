@@ -1296,3 +1296,149 @@ input:focus-visible {
   margin: 0;
   text-align: center;
 }
+
+.proof-block {
+  margin-top: 0.55rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.proof-toggle {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.proof-chevron {
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+.proof-panel {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  padding: 0.55rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.proof-summary {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.proof-cap-note {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.proof-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.proof-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.proof-row {
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.5rem 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  cursor: pointer;
+}
+
+.proof-row:hover,
+.proof-row:focus-visible {
+  border-color: var(--accent);
+  background: var(--surface-alt);
+}
+
+.proof-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.proof-over {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.proof-outcome {
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.outcome-dot {
+  color: var(--muted);
+}
+
+.outcome-run {
+  color: var(--text);
+}
+
+.proof-matchup {
+  font-size: 0.82rem;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.proof-missing-note {
+  margin: 0;
+  padding: 0 0.25rem;
+  font-size: 0.76rem;
+  color: var(--extra);
+}
+
+.ball-card-highlighted {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.55);
+  background: rgba(56, 189, 248, 0.12);
+  animation: proof-highlight-pulse 0.8s ease-in-out 2;
+}
+
+@keyframes proof-highlight-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.28);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ball-card-highlighted {
+    animation: none;
+  }
+}

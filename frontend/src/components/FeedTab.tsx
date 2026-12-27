@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { cleanCommentaryPunctuation, formatOverBall, getBallBadge } from "../lib/live";
 import type { BallMessage, CommentaryItem, InningsSummary } from "../lib/types";
 
@@ -7,6 +8,7 @@ interface FeedTabProps {
   summaries: InningsSummary[];
   loading: boolean;
   error: string | null;
+  highlightedSeq?: number | null;
   onRetry: () => void;
 }
 
@@ -16,8 +18,18 @@ export default function FeedTab({
   summaries,
   loading,
   error,
+  highlightedSeq = null,
   onRetry,
 }: FeedTabProps) {
+  useEffect(() => {
+    if (highlightedSeq === null) return;
+    const el = document.querySelector<HTMLElement>(`[data-ball-seq="${highlightedSeq}"]`);
+    if (!el) return;
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
+  }, [highlightedSeq]);
   if (loading && balls.length === 0) {
     return (
       <div className="panel skeleton-stack" aria-busy="true" aria-label="Loading ball feed">
@@ -104,7 +116,12 @@ export default function FeedTab({
         return (
           <div key={ball.seq} className="feed-entry">
             {attachedSummaries.map(renderSummaryCard)}
-            <article className={`ball-card ball-card-${badge.tone}`}>
+            <article
+              data-ball-seq={ball.seq}
+              className={`ball-card ball-card-${badge.tone}${
+                highlightedSeq === ball.seq ? " ball-card-highlighted" : ""
+              }`}
+            >
               <div className="ball-card-left">
                 <span className="over-badge">{formatOverBall(ball)}</span>
                 <span className={`chip chip-lg chip-${badge.tone}`}>{badge.short}</span>
