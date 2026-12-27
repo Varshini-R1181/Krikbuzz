@@ -1,4 +1,5 @@
 import LegalFooter from "./LegalFooter";
+import BrandMark from "./BrandMark";
 import type { AppRoute } from "../lib/routes";
 
 export const CONTACT_EMAIL = "varshinir38533@gmail.com";
@@ -21,9 +22,7 @@ export default function LegalPage({ page, onNavigate }: LegalPageProps) {
             onNavigate("match");
           }}
         >
-          <span className="brand-mark" aria-hidden="true">
-            K
-          </span>
+          <BrandMark />
           <span className="brand-copy">
             <span className="brand-name">Krikbuzz</span>
             <span className="brand-kicker">LIVE MATCH CENTRE</span>
@@ -169,7 +168,7 @@ function PrivacyContent() {
             scoreboard remains readable offline.
           </li>
           <li>
-            <strong>Service Worker cache (<code>krikbuzz-shell-v2</code>):</strong> same-origin{" "}
+            <strong>Service Worker cache (<code>krikbuzz-shell-v4</code>):</strong> same-origin{" "}
             <code>GET</code> app-shell files (<code>index.html</code>, web manifest, icons, and
             built JS/CSS files) so the app loads offline. It never caches <code>/api/*</code>{" "}
             (auth, chat, predictions, ask, matches), <code>/ws</code>, <code>/sw.js</code>, or any{" "}
