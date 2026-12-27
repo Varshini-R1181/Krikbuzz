@@ -142,3 +142,16 @@ async def test_gemini_api_key_sent_in_header_not_url(tmp_path):
     assert len(seen) == 1
     assert "super-secret-gemini-key" not in str(seen[0].url)
     assert seen[0].headers.get("x-goog-api-key") == "super-secret-gemini-key"
+
+
+def test_ws_hub_log_value_strips_control_chars():
+    from app.ws_hub import _safe_log_value
+
+    raw = "demo\r\nFAKE_LOG_ENTRY\x00\x1b[31m"
+    sanitized = _safe_log_value(raw)
+    assert "\r" not in sanitized
+    assert "\n" not in sanitized
+    assert "\x00" not in sanitized
+    assert "\x1b" not in sanitized
+    assert sanitized.startswith("demoFAKE_LOG_ENTRY")
+    assert len(_safe_log_value("a" * 200)) == 64

@@ -21,6 +21,12 @@ from fastapi import WebSocket
 logger = logging.getLogger(__name__)
 
 
+def _safe_log_value(value: Any, max_len: int = 64) -> str:
+    """Strip CR/LF and non-printable control characters before logging request values."""
+    cleaned = "".join(ch for ch in str(value) if 32 <= ord(ch) < 127)
+    return cleaned[:max_len]
+
+
 @dataclass(eq=False)
 class ClientConnection:
     match_id: str
@@ -71,7 +77,10 @@ class WebSocketHub:
         try:
             await asyncio.wait_for(client.queue.put(message), timeout=self.send_timeout_seconds)
         except TimeoutError:
-            logger.warning("Disconnecting stalled client during replay for match %s", client.match_id)
+            logger.warning(
+                "Disconnecting stalled client during replay for match %s",
+                _safe_log_value(client.match_id),
+            )
             self.disconnect(client, reason="slow client during replay")
             return False
 
@@ -109,7 +118,10 @@ class WebSocketHub:
                 continue
             if client.buffering:
                 if len(client.replay_buffer) >= self.max_replay_buffer_size:
-                    logger.warning("Disconnecting client with overflowed replay buffer (%s)", match_id)
+                    logger.warning(
+                        "Disconnecting client with overflowed replay buffer (%s)",
+                        _safe_log_value(match_id),
+                    )
                     self.disconnect(client, reason="replay buffer overflow")
                 else:
                     client.replay_buffer.append(message)
@@ -130,7 +142,10 @@ class WebSocketHub:
             client.queue.put_nowait(message)
             return True
         except asyncio.QueueFull:
-            logger.warning("Disconnecting slow client (queue full) for match %s", client.match_id)
+            logger.warning(
+                "Disconnecting slow client (queue full) for match %s",
+                _safe_log_value(client.match_id),
+            )
             self.disconnect(client, reason="client queue full")
             return False
 
@@ -173,7 +188,11 @@ class WebSocketHub:
         except asyncio.CancelledError:
             pass
         except Exception as exc:
-            logger.warning("Client send failed for match %s (%s); disconnecting", client.match_id, exc)
+            logger.warning(
+                "Client send failed for match %s (%s); disconnecting",
+                _safe_log_value(client.match_id),
+                type(exc).__name__,
+            )
             self.disconnect(client, reason="send failed or timed out")
 
     async def _safe_close(self, websocket: WebSocket, reason: str) -> None:
