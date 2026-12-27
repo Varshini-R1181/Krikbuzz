@@ -7,11 +7,12 @@ import contextlib
 import logging
 import random
 import time
+import zlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.cricket import (
@@ -267,6 +268,14 @@ class MatchSimulator:
         self._stop_event = asyncio.Event()
         self._last_seq: int = 0
         self._initialized = False
+        self._last_error_key: str | None = None
+        self._error_count: int = 0
+        self._pg_lock_key: int = zlib.crc32(f"krikbuzz-sim:{match_id}".encode("utf-8"))
+
+    def _reset_cached_state(self) -> None:
+        """Discard all cached simulator state so the next tick rebuilds from DB."""
+        self._last_seq = 0
+        self._initialized = False
 
     @property
     def lock(self) -> asyncio.Lock:
@@ -302,8 +311,26 @@ class MatchSimulator:
                 next_deadline += self.interval_seconds
                 try:
                     await self.step()
-                except Exception:
-                    logger.exception("Simulator tick failed for match %s", self.match_id)
+                    if self._last_error_key is not None:
+                        logger.info(
+                            "Simulator recovered for %s after %d failed tick(s)",
+                            self.match_id,
+                            self._error_count,
+                        )
+                        self._last_error_key = None
+                        self._error_count = 0
+                except Exception as exc:
+                    self._reset_cached_state()
+                    detail = str(exc).splitlines()[0][:180] if str(exc) else ""
+                    error_key = f"{type(exc).__name__}: {detail}".strip(": ")
+                    self._error_count += 1
+                    if error_key != self._last_error_key:
+                        self._last_error_key = error_key
+                        logger.error(
+                            "Simulator tick failed for %s: %s",
+                            self.match_id,
+                            error_key,
+                        )
                 now = time.monotonic()
                 if next_deadline < now:
                     # Avoid firing a tight burst if we ever fall behind a full interval.
@@ -318,74 +345,102 @@ class MatchSimulator:
             pass
 
     async def step(self, delivery_override: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Persist one delivery, prune old cycles, and broadcast it live to the WS hub."""
+        """Persist one delivery, prune old cycles, and broadcast it live to the WS hub.
+
+        On PostgreSQL, holds a transaction-scoped advisory lock so overlapping deploy
+        instances serialize writes without duplicating or skipping deliveries.
+        On any error, rolls back and resets cached state so the next tick rebuilds from DB.
+        """
         if not self._initialized:
             await self.initialize()
 
         async with self._lock:
             async with self.session_factory() as session:
-                latest_cycle = await session.scalar(
-                    select(func.max(Ball.cycle)).where(Ball.match_id == self.match_id)
-                )
-                current_cycle = int(latest_cycle or 1)
-
-                result = await session.execute(
-                    select(Ball)
-                    .where(Ball.match_id == self.match_id, Ball.cycle == current_cycle)
-                    .order_by(Ball.seq.asc())
-                )
-                cycle_balls = list(result.scalars().all())
-                state = derive_next_state(cycle_balls, current_cycle, self.match_id)
-
-                if delivery_override is not None:
-                    delivery = delivery_override
-                    ball_index = len(cycle_balls)
-                elif self.script:
-                    # Check persisted prefix against the current script so a mid-innings
-                    # deploy never mixes old and new scripts; roll to a new cycle if it differs.
-                    prefix_matches = len(cycle_balls) <= len(self.script) and all(
-                        delivery_content_key(existing) == delivery_content_key(self.script[i])
-                        for i, existing in enumerate(cycle_balls)
-                    )
-                    if state.cycle > current_cycle or len(cycle_balls) >= len(self.script) or not prefix_matches:
-                        target_cycle = current_cycle + 1
-                        ball_index = 0
-                    else:
-                        target_cycle = current_cycle
-                        ball_index = len(cycle_balls)
-                    delivery = {"cycle": target_cycle, **self.script[ball_index]}
-                else:
-                    delivery = generate_delivery(state, self._rng)
-                    ball_index = len(cycle_balls)
-
-                next_seq = self._last_seq + 1
-                created_at = datetime.now(timezone.utc)
-                ball = Ball(
-                    seq=next_seq,
-                    match_id=self.match_id,
-                    created_at=created_at,
-                    **delivery,
-                )
-                session.add(ball)
-
-                # Keep only the last 12 cycles so storage stays bounded (SPEC section 3).
-                if delivery["cycle"] > RETAINED_CYCLES:
-                    cutoff_cycle = delivery["cycle"] - RETAINED_CYCLES
-                    await session.execute(
-                        delete(Ball).where(
-                            Ball.match_id == self.match_id,
-                            Ball.cycle <= cutoff_cycle,
+                try:
+                    # Serialize overlapping Render instances during rolling deploys (Postgres only).
+                    bind = session.get_bind()
+                    if bind is not None and bind.dialect.name == "postgresql":
+                        await session.execute(
+                            text("SELECT pg_advisory_xact_lock(:lock_key)"),
+                            {"lock_key": self._pg_lock_key},
                         )
+
+                    # Always derive next_seq and cycle state from DB so external writers never wedge us.
+                    db_max_seq = await session.scalar(select(func.max(Ball.seq)))
+                    self._last_seq = int(db_max_seq or 0)
+
+                    latest_cycle = await session.scalar(
+                        select(func.max(Ball.cycle)).where(Ball.match_id == self.match_id)
                     )
+                    current_cycle = int(latest_cycle or 1)
 
-                await session.flush()
-                # Score any newly completed over inside the same transaction (idempotent).
-                from app.predictions import score_completed_overs
+                    result = await session.execute(
+                        select(Ball)
+                        .where(Ball.match_id == self.match_id, Ball.cycle == current_cycle)
+                        .order_by(Ball.seq.asc())
+                    )
+                    cycle_balls = list(result.scalars().all())
+                    state = derive_next_state(cycle_balls, current_cycle, self.match_id)
 
-                await score_completed_overs(session, self.match_id, delivery["cycle"])
+                    if delivery_override is not None:
+                        delivery = delivery_override
+                        ball_index = len(cycle_balls)
+                    elif self.script:
+                        # Check persisted prefix against the current script so a mid-innings
+                        # deploy never mixes old and new scripts; roll to a new cycle if it differs.
+                        prefix_matches = len(cycle_balls) <= len(self.script) and all(
+                            delivery_content_key(existing) == delivery_content_key(self.script[i])
+                            for i, existing in enumerate(cycle_balls)
+                        )
+                        if (
+                            state.cycle > current_cycle
+                            or len(cycle_balls) >= len(self.script)
+                            or not prefix_matches
+                        ):
+                            target_cycle = current_cycle + 1
+                            ball_index = 0
+                        else:
+                            target_cycle = current_cycle
+                            ball_index = len(cycle_balls)
+                        delivery = {"cycle": target_cycle, **self.script[ball_index]}
+                    else:
+                        delivery = generate_delivery(state, self._rng)
+                        ball_index = len(cycle_balls)
 
-                await session.commit()
-                self._last_seq = next_seq
+                    next_seq = self._last_seq + 1
+                    created_at = datetime.now(timezone.utc)
+                    ball = Ball(
+                        seq=next_seq,
+                        match_id=self.match_id,
+                        created_at=created_at,
+                        **delivery,
+                    )
+                    session.add(ball)
+
+                    # Keep only the last 12 cycles so storage stays bounded (SPEC section 3).
+                    if delivery["cycle"] > RETAINED_CYCLES:
+                        cutoff_cycle = delivery["cycle"] - RETAINED_CYCLES
+                        await session.execute(
+                            delete(Ball).where(
+                                Ball.match_id == self.match_id,
+                                Ball.cycle <= cutoff_cycle,
+                            )
+                        )
+
+                    await session.flush()
+                    # Score any newly completed over inside the same transaction (idempotent).
+                    from app.predictions import score_completed_overs
+
+                    await score_completed_overs(session, self.match_id, delivery["cycle"])
+
+                    await session.commit()
+                    self._last_seq = next_seq
+                    self._initialized = True
+                except Exception:
+                    with contextlib.suppress(Exception):
+                        await session.rollback()
+                    self._reset_cached_state()
+                    raise
 
             # Detect whether this delivery just completed its innings.
             all_cycle_balls = (
