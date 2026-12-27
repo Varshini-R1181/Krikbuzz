@@ -99,6 +99,17 @@ Set `GOOGLE_CLIENT_ID` (your public OAuth 2.0 Web Client ID; no client secret is
 ## History Retention Limit
 To keep database storage bounded, the server retains the **last 12 cycles** of `demo` balls (older cycles are pruned on rollover; sequence numbers never reset). If a client reconnects with a `since` cursor older than the retained history (`since < minRetainedSeq - 1`), the API sets `truncated: true` and the WebSocket sends a `{"type": "resync", "reason": "stale_since", "minRetainedSeq": ...}` event so the UI reloads the latest match feed and shows a notice.
 
+## How I worked
+
+I used AI tools (Antigravity, Copilot, Claude) to write most of the code and plan the work. My part:
+
+- Chose features to add, including Google sign-in, voice Ask, show-proof, the sidebar, mascot and themes.
+- Set up Supabase, Render, UptimeRobot, Brevo, the AI keys and Google OAuth, and deployed the app.
+- Moved hosting to Singapore, next to the database, after load tests showed slow ball intervals.
+- Reported problems I saw in use: a match stalled after a redeploy, internal ball numbers on feed cards, a Google button glitch and a failing admin login.
+- Ran AI-generated reviews and tests, and decided which fixes to apply.
+- Checked the live app by hand: Google sign-in, admin login, Voice Ask, offline mode, dark/light themes, sidebar navigation, password reset, catch-up card, and proof UI.
+
 ## AI Usage Log
 
 Entries below reflect work committed in this repository's Git history plus planning/spec/prompting support.
