@@ -1500,6 +1500,153 @@ main:focus-visible {
   gap: 0.75rem;
 }
 
+.ask-mascot-stage {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  min-height: 132px;
+}
+
+.ask-mascot {
+  width: 116px;
+  height: 116px;
+  flex: 0 0 116px;
+  overflow: visible;
+  animation: mascot-idle 3s ease-in-out infinite;
+}
+
+.mascot-shadow {
+  fill: rgba(0, 0, 0, 0.28);
+}
+
+.mascot-arm,
+.mascot-leg {
+  fill: #efb68f;
+  stroke: #08131f;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mascot-body {
+  fill: #b8f34a;
+  stroke: #08131f;
+  stroke-width: 3;
+  stroke-linejoin: round;
+}
+
+.mascot-shirt-mark {
+  fill: #17240b;
+}
+
+.mascot-face {
+  fill: #f3c7a4;
+  stroke: #08131f;
+  stroke-width: 3;
+}
+
+.mascot-cap {
+  fill: #19354a;
+  stroke: #08131f;
+  stroke-width: 3;
+  stroke-linejoin: round;
+}
+
+.mascot-cap-brim {
+  fill: #b8f34a;
+  stroke: #08131f;
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+
+.mascot-eye,
+.mascot-mouth,
+.mascot-mouth-open,
+.mascot-listen-wave,
+.mascot-think-mark,
+.mascot-unsure-mark,
+.mascot-refusal-mark,
+.mascot-sparkle {
+  fill: none;
+  stroke: #08131f;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mascot-mouth-open,
+.mascot-listen-wave,
+.mascot-think-mark,
+.mascot-unsure-mark,
+.mascot-refusal-mark,
+.mascot-sparkle {
+  display: none;
+}
+
+.mascot-sparkle {
+  fill: #b8f34a;
+}
+
+.mascot-refusal-mark {
+  stroke: #fb7185;
+  stroke-width: 4;
+}
+
+.ask-speech-bubble {
+  position: relative;
+  min-width: 0;
+  flex: 1;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid rgba(184, 243, 74, 0.35);
+  border-radius: 14px;
+  background: var(--surface-alt);
+  color: var(--text);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.ask-speech-bubble::before {
+  position: absolute;
+  top: 50%;
+  left: -7px;
+  width: 12px;
+  height: 12px;
+  border-bottom: 1px solid rgba(184, 243, 74, 0.35);
+  border-left: 1px solid rgba(184, 243, 74, 0.35);
+  background: var(--surface-alt);
+  content: "";
+  transform: translateY(-50%) rotate(45deg);
+}
+
+.ask-mascot--listening .mascot-listen-wave,
+.ask-mascot--thinking .mascot-think-mark,
+.ask-mascot--unsure .mascot-unsure-mark,
+.ask-mascot--refusal .mascot-refusal-mark,
+.ask-mascot--answering .mascot-sparkle {
+  display: block;
+}
+
+.ask-mascot--thinking .mascot-mouth,
+.ask-mascot--listening .mascot-mouth {
+  display: none;
+}
+
+.ask-mascot--thinking .mascot-mouth-open,
+.ask-mascot--listening .mascot-mouth-open {
+  display: block;
+}
+
+@keyframes mascot-idle {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
 .suggestion-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1542,6 +1689,29 @@ main:focus-visible {
   margin: 0.3rem 0 0;
   font-size: 0.9rem;
   line-height: 1.45;
+}
+
+@media (max-width: 420px) {
+  .ask-mascot-stage {
+    gap: 0.55rem;
+  }
+
+  .ask-mascot {
+    width: 88px;
+    height: 88px;
+    flex-basis: 88px;
+  }
+
+  .ask-speech-bubble {
+    padding: 0.65rem 0.75rem;
+    font-size: 0.84rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ask-mascot {
+    animation: none;
+  }
 }
 
 .ask-evidence {
