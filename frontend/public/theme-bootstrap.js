@@ -3,18 +3,9 @@
   try {
     preference = window.localStorage.getItem("krikbuzz_theme");
   } catch {
-    // Use the system preference when storage is unavailable.
+    // Use the dark default when storage is unavailable.
   }
 
-  const prefersDark =
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-color-scheme: dark)").matches;
-  const theme =
-    preference === "dark" || preference === "light"
-      ? preference
-      : prefersDark
-        ? "dark"
-        : "light";
-
+  const theme = preference === "dark" || preference === "light" ? preference : "dark";
   document.documentElement.dataset.theme = theme;
 })();

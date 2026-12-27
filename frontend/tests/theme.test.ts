@@ -12,11 +12,10 @@ import {
   THEME_STORAGE_KEY,
 } from "../src/lib/theme.ts";
 
-test("theme defaults to the system and explicit preferences take priority", () => {
-  assert.equal(resolveTheme(null, true), "dark");
-  assert.equal(resolveTheme(null, false), "light");
-  assert.equal(resolveTheme("light", true), "light");
-  assert.equal(resolveTheme("dark", false), "dark");
+test("theme defaults to dark regardless of system setting and explicit preferences take priority", () => {
+  assert.equal(resolveTheme(null), "dark");
+  assert.equal(resolveTheme("light"), "light");
+  assert.equal(resolveTheme("dark"), "dark");
 });
 
 test("theme toggle exposes an accessible action label for the next theme", () => {
@@ -49,27 +48,41 @@ test("theme storage reads and writes are guarded and reject invalid values", () 
   assert.equal(saveThemePreference("light", blockedStorage), false);
 });
 
-test("initial theme honors the prepaint root attribute before storage or system", () => {
+test("initial theme honors the prepaint root attribute, saved choice, then dark default", () => {
   assert.equal(
     getInitialTheme({ dataset: { theme: "light" } }, {
       getItem: () => "dark",
       setItem: () => undefined,
-    }, true),
+    }),
     "light",
   );
   assert.equal(
     getInitialTheme({ dataset: {} }, {
       getItem: () => "dark",
       setItem: () => undefined,
-    }, false),
+    }),
     "dark",
+  );
+  assert.equal(
+    getInitialTheme({ dataset: {} }, {
+      getItem: () => null,
+      setItem: () => undefined,
+    }),
+    "dark",
+  );
+  assert.equal(
+    getInitialTheme({ dataset: {} }, {
+      getItem: () => "light",
+      setItem: () => undefined,
+    }),
+    "light",
   );
   const root = { dataset: {} as { theme?: string } };
   applyTheme("light", root);
   assert.equal(root.dataset.theme, "light");
 });
 
-test("external theme bootstrap runs before the app and selects explicit or system theme", async () => {
+test("external theme bootstrap runs before the app and selects explicit or dark default", async () => {
   const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
   const bootstrapUrl = "/theme-bootstrap.js";
   assert.ok(html.indexOf(`<script src="${bootstrapUrl}"></script>`) < html.indexOf('type="module"'));
@@ -78,8 +91,9 @@ test("external theme bootstrap runs before the app and selects explicit or syste
     "utf8",
   );
 
-  function boot(preference: string | null, prefersDark: boolean, storageThrows = false) {
+  function boot(preference: string | null, systemIsDark: boolean, storageThrows = false) {
     const root = { dataset: {} as { theme?: string } };
+    let matchMediaCalls = 0;
     runInNewContext(bootstrap, {
       window: {
         localStorage: {
@@ -88,16 +102,21 @@ test("external theme bootstrap runs before the app and selects explicit or syste
             return preference;
           },
         },
-        matchMedia: () => ({ matches: prefersDark }),
+        matchMedia: () => {
+          matchMediaCalls += 1;
+          return { matches: systemIsDark };
+        },
       },
       document: { documentElement: root },
     });
-    return root.dataset.theme;
+    return { theme: root.dataset.theme, matchMediaCalls };
   }
 
-  assert.equal(boot("light", true), "light");
-  assert.equal(boot(null, true), "dark");
-  assert.equal(boot(null, false, true), "light");
+  assert.deepEqual(boot("light", true), { theme: "light", matchMediaCalls: 0 });
+  assert.deepEqual(boot("light", false), { theme: "light", matchMediaCalls: 0 });
+  assert.deepEqual(boot(null, true), { theme: "dark", matchMediaCalls: 0 });
+  assert.deepEqual(boot(null, false), { theme: "dark", matchMediaCalls: 0 });
+  assert.deepEqual(boot(null, false, true), { theme: "dark", matchMediaCalls: 0 });
 });
 
 test("service worker caches the prepaint bootstrap under a bumped shell version", async () => {
