@@ -108,51 +108,64 @@ export default function FeedTab({
   }
 
   return (
-    <div className="feed-list" aria-label="Ball-by-ball feed">
-      {pinnedTopSummaries.map(renderSummaryCard)}
-      {newestFirst.map((ball) => {
-        const badge = getBallBadge(ball);
-        const attachedSummaries = summariesByAfterSeq.get(ball.seq) ?? [];
-        return (
-          <div key={ball.seq} className="feed-entry">
-            {attachedSummaries.map(renderSummaryCard)}
-            <article
-              data-ball-seq={ball.seq}
-              className={`ball-card ball-card-${badge.tone}${
-                highlightedSeq === ball.seq ? " ball-card-highlighted" : ""
-              }`}
-            >
-              <div className="ball-card-left">
-                <span className="over-badge">{formatOverBall(ball)}</span>
-                <span className={`chip chip-lg chip-${badge.tone}`}>{badge.short}</span>
-              </div>
-              <div className="ball-card-body">
-                <div className="ball-card-head">
-                  <span className={`outcome-label outcome-${badge.tone}`}>
-                    {badge.textLabel}
-                  </span>
+    <section className="feed-section" aria-label="Ball-by-ball feed">
+      <div className="feed-section-heading">
+        <div>
+          <span className="section-kicker">DELIVERY BY DELIVERY</span>
+          <h2>Match feed</h2>
+        </div>
+        <span className="feed-count">{balls.length} recent</span>
+      </div>
+      <div className="feed-list">
+        {pinnedTopSummaries.map(renderSummaryCard)}
+        {newestFirst.map((ball) => {
+          const badge = getBallBadge(ball);
+          const attachedSummaries = summariesByAfterSeq.get(ball.seq) ?? [];
+          const totalRuns = ball.runsBat + ball.extraRuns;
+          return (
+            <div key={ball.seq} className="feed-entry">
+              {attachedSummaries.map(renderSummaryCard)}
+              <article
+                data-ball-seq={ball.seq}
+                className={`ball-card ball-card-${badge.tone}${
+                  highlightedSeq === ball.seq ? " ball-card-highlighted" : ""
+                }`}
+              >
+                <div className="ball-card-left">
+                  <span className="over-badge">{formatOverBall(ball)}</span>
+                  <span className={`chip chip-lg chip-${badge.tone}`}>{badge.short}</span>
                 </div>
-                <p className="ball-matchup">
-                  {ball.bowler} to {ball.striker}
-                </p>
-                {ball.wicketType && ball.playerOut && (
-                  <p className="ball-detail">
-                    Out: {ball.playerOut} ({ball.wicketType.replace("_", " ")})
+                <div className="ball-card-body">
+                  <div className="ball-card-head">
+                    <span className={`outcome-label outcome-${badge.tone}`}>
+                      {badge.textLabel}
+                    </span>
+                    <span className="ball-runs" aria-label={`${totalRuns} team runs on delivery`}>
+                      +{totalRuns}
+                    </span>
+                  </div>
+                  <p className="ball-matchup">
+                    {ball.bowler} to {ball.striker}
                   </p>
-                )}
-                {!ball.legal && (
-                  <p className="ball-detail">Extra delivery · ball to be re-bowled</p>
-                )}
-                {commentaryBySeq[ball.seq] && (
-                  <p className="ball-commentary">
-                    {cleanCommentaryPunctuation(commentaryBySeq[ball.seq].text)}
-                  </p>
-                )}
-              </div>
-            </article>
-          </div>
-        );
-      })}
-    </div>
+                  {ball.wicketType && ball.playerOut && (
+                    <p className="ball-detail">
+                      Out: {ball.playerOut} ({ball.wicketType.replace("_", " ")})
+                    </p>
+                  )}
+                  {!ball.legal && (
+                    <p className="ball-detail">Extra delivery · ball to be re-bowled</p>
+                  )}
+                  {commentaryBySeq[ball.seq] && (
+                    <p className="ball-commentary">
+                      {cleanCommentaryPunctuation(commentaryBySeq[ball.seq].text)}
+                    </p>
+                  )}
+                </div>
+              </article>
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }

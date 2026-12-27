@@ -76,6 +76,25 @@ export interface BallBadge {
   tone: "wicket" | "boundary" | "extra" | "normal";
 }
 
+export interface ChaseFigures {
+  runsNeeded: number;
+  ballsRemaining: number;
+  requiredRunRate: number | null;
+}
+
+export function getChaseFigures(scorecard: MatchScorecard): ChaseFigures | null {
+  if (scorecard.innings !== 2 || scorecard.target === null) return null;
+
+  const ballsRemaining = Math.max(0, 120 - scorecard.legalBalls);
+  const runsNeeded = Math.max(0, scorecard.target - scorecard.runs);
+  return {
+    runsNeeded,
+    ballsRemaining,
+    requiredRunRate:
+      ballsRemaining > 0 ? (runsNeeded * 6) / ballsRemaining : null,
+  };
+}
+
 /**
  * Return both a compact chip label and explicit text label so colour is never
  * the only signal for wickets or boundaries (SPEC section 8).
