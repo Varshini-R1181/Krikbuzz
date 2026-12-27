@@ -1,6 +1,9 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { ApiError, login, loginWithGoogle, signup } from "../lib/api";
 import {
+  clearGoogleCredentialHandler,
+  GOOGLE_BUTTON_WIDTH,
+  initializeGoogleOnce,
   isGoogleSignInEnabled,
   loadGoogleIdentityServices,
   type GoogleCredentialResponse,
@@ -12,6 +15,76 @@ interface AuthModalProps {
   googleClientId?: string | null;
   onClose: () => void;
   onAuthenticated: (auth: AuthResponse) => void;
+}
+
+interface GoogleSignInButtonProps {
+  clientId: string;
+  onCredential: (response: GoogleCredentialResponse) => void;
+}
+
+/**
+ * Renders the Google button once on mount with a fixed width so live ball updates,
+ * typing, and tab switches never re-initialize or resize the iframe.
+ */
+function GoogleSignInButton({ clientId, onCredential }: GoogleSignInButtonProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const renderedRef = useRef(false);
+  const onCredentialRef = useRef(onCredential);
+  const [googleError, setGoogleError] = useState<string | null>(null);
+
+  useEffect(() => {
+    onCredentialRef.current = onCredential;
+  }, [onCredential]);
+
+  useEffect(() => {
+    let active = true;
+    const handleCredential = (resp: GoogleCredentialResponse) => {
+      onCredentialRef.current(resp);
+    };
+
+    loadGoogleIdentityServices()
+      .then((googleId) => {
+        if (!active || !containerRef.current) return;
+        initializeGoogleOnce(googleId, clientId, handleCredential);
+        if (renderedRef.current || containerRef.current.childElementCount > 0) return;
+        renderedRef.current = true;
+        googleId.renderButton(containerRef.current, {
+          theme: "outline",
+          size: "large",
+          text: "continue_with",
+          shape: "rectangular",
+          width: GOOGLE_BUTTON_WIDTH,
+        });
+      })
+      .catch(() => {
+        if (active) {
+          setGoogleError("Google Sign-In could not load right now. Use email and password instead.");
+        }
+      });
+
+    return () => {
+      active = false;
+      clearGoogleCredentialHandler(handleCredential);
+    };
+  }, [clientId]);
+
+  return (
+    <div className="google-auth-section">
+      <div className="auth-divider" aria-hidden="true">
+        <span>or</span>
+      </div>
+      <div
+        ref={containerRef}
+        className="google-btn-wrap"
+        aria-label="Sign in with Google"
+      />
+      {googleError && (
+        <p className="muted-small google-auth-note" role="status">
+          {googleError}
+        </p>
+      )}
+    </div>
+  );
 }
 
 export default function AuthModal({
@@ -26,8 +99,6 @@ export default function AuthModal({
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [googleError, setGoogleError] = useState<string | null>(null);
-  const googleBtnRef = useRef<HTMLDivElement | null>(null);
   const onAuthenticatedRef = useRef(onAuthenticated);
   const onCloseRef = useRef(onClose);
   const googleEnabled = isGoogleSignInEnabled(googleClientId);
@@ -40,79 +111,35 @@ export default function AuthModal({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") onCloseRef.current();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
-
-  useEffect(() => {
-    if (!open || !googleEnabled || !googleClientId) {
-      setGoogleError(null);
-      return;
-    }
-
-    let active = true;
-    setGoogleError(null);
-
-    const handleCredential = async (response: GoogleCredentialResponse) => {
-      if (!active) return;
-      if (!response.credential) {
-        setError("Google sign-in did not return a valid token.");
-        return;
-      }
-      setSubmitting(true);
-      setError(null);
-      try {
-        const auth = await loginWithGoogle(response.credential);
-        if (!active) return;
-        onAuthenticatedRef.current(auth);
-        onCloseRef.current();
-      } catch (err) {
-        if (!active) return;
-        if (err instanceof ApiError) {
-          setError(err.message);
-        } else {
-          setError("Network error during Google sign-in. Please try again.");
-        }
-      } finally {
-        if (active) setSubmitting(false);
-      }
-    };
-
-    loadGoogleIdentityServices()
-      .then((googleId) => {
-        if (!active || !googleBtnRef.current) return;
-        googleBtnRef.current.innerHTML = "";
-        googleId.initialize({
-          client_id: googleClientId,
-          callback: (resp) => {
-            void handleCredential(resp);
-          },
-          auto_select: false,
-          cancel_on_tap_outside: true,
-        });
-        const containerWidth = Math.min(320, Math.max(220, googleBtnRef.current.clientWidth || 280));
-        googleId.renderButton(googleBtnRef.current, {
-          theme: "outline",
-          size: "large",
-          text: mode === "signup" ? "continue_with" : "signin_with",
-          shape: "rectangular",
-          width: containerWidth,
-        });
-      })
-      .catch(() => {
-        if (active) {
-          setGoogleError("Google Sign-In could not load right now. Use email and password instead.");
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [open, googleEnabled, googleClientId, mode]);
+  }, [open]);
 
   if (!open) return null;
+
+  async function handleGoogleCredential(response: GoogleCredentialResponse) {
+    if (!response.credential) {
+      setError("Google sign-in did not return a valid token.");
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      const auth = await loginWithGoogle(response.credential);
+      onAuthenticatedRef.current(auth);
+      onCloseRef.current();
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setError(err.message);
+      } else {
+        setError("Network error during Google sign-in. Please try again.");
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -236,22 +263,11 @@ export default function AuthModal({
           </button>
         </form>
 
-        {googleEnabled && (
-          <div className="google-auth-section">
-            <div className="auth-divider" aria-hidden="true">
-              <span>or</span>
-            </div>
-            <div
-              ref={googleBtnRef}
-              className="google-btn-wrap"
-              aria-label="Sign in with Google"
-            />
-            {googleError && (
-              <p className="muted-small google-auth-note" role="status">
-                {googleError}
-              </p>
-            )}
-          </div>
+        {googleEnabled && googleClientId && (
+          <GoogleSignInButton
+            clientId={googleClientId}
+            onCredential={handleGoogleCredential}
+          />
         )}
       </div>
     </div>

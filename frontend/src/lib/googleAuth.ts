@@ -3,6 +3,9 @@
  */
 
 export const GOOGLE_GSI_SCRIPT_URL = "https://accounts.google.com/gsi/client";
+// Fits comfortably inside a 360px viewport (360 - 32 backdrop pad - 32 card pad - 2 border = 294px).
+export const GOOGLE_BUTTON_WIDTH = 280;
+export const GOOGLE_BUTTON_HEIGHT = 44;
 
 export interface GoogleCredentialResponse {
   credential?: string;
@@ -36,9 +39,51 @@ interface WindowWithGoogle extends Window {
 }
 
 let gsiLoadPromise: Promise<GoogleAccountsId> | null = null;
+let initializedClientId: string | null = null;
+let activeCredentialHandler: ((response: GoogleCredentialResponse) => void) | null = null;
 
 export function isGoogleSignInEnabled(clientId: string | null | undefined): clientId is string {
   return typeof clientId === "string" && clientId.trim().length > 0;
+}
+
+/**
+ * Call google.accounts.id.initialize() at most once per client ID while keeping the
+ * credential callback pointed at the currently mounted sign-in dialog.
+ */
+export function initializeGoogleOnce(
+  googleId: GoogleAccountsId,
+  clientId: string,
+  onCredential: (response: GoogleCredentialResponse) => void
+): boolean {
+  activeCredentialHandler = onCredential;
+  if (initializedClientId === clientId) {
+    return false;
+  }
+  initializedClientId = clientId;
+  googleId.initialize({
+    client_id: clientId,
+    callback: (resp) => {
+      activeCredentialHandler?.(resp);
+    },
+    auto_select: false,
+    cancel_on_tap_outside: true,
+  });
+  return true;
+}
+
+export function clearGoogleCredentialHandler(
+  handler: (response: GoogleCredentialResponse) => void
+): void {
+  if (activeCredentialHandler === handler) {
+    activeCredentialHandler = null;
+  }
+}
+
+/** Test helper to reset singleton initialization state between unit tests. */
+export function resetGoogleInitForTests(): void {
+  initializedClientId = null;
+  activeCredentialHandler = null;
+  gsiLoadPromise = null;
 }
 
 export function loadGoogleIdentityServices(): Promise<GoogleAccountsId> {
