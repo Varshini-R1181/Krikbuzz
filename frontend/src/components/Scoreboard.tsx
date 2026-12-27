@@ -1,4 +1,4 @@
-import { getShortBallTone } from "../lib/live";
+import { getChaseFigures, getShortBallTone } from "../lib/live";
 import type { ConnectionStatus, MatchScorecard } from "../lib/types";
 
 interface ScoreboardProps {
@@ -22,13 +22,15 @@ export default function Scoreboard({
   connectionStatus,
   onRetry,
 }: ScoreboardProps) {
+  const chase = scorecard ? getChaseFigures(scorecard) : null;
+
   return (
     <section className="scoreboard" aria-label="Live scoreboard">
       <div className="scoreboard-top">
         <span className="match-pill">
           {scorecard
-            ? `Demo match · replay · Cycle ${scorecard.cycle}`
-            : "Demo match · replay"}
+            ? `Demo match · Cycle ${scorecard.cycle}`
+            : "Demo match"}
         </span>
         <span
           className={`conn-badge conn-${connectionStatus}`}
@@ -60,24 +62,61 @@ export default function Scoreboard({
           <div className="score-main" aria-live="polite">
             <div className="team-score">
               <span className="team-code">{scorecard.battingCode}</span>
-              <span className="score-digits">
-                {scorecard.runs}/{scorecard.wickets}
-              </span>
-              <span className="overs-text">({scorecard.overs} ov)</span>
+              <div className="score-stack">
+                <span className="score-digits">
+                  {scorecard.runs}<span className="score-divider">/</span>{scorecard.wickets}
+                </span>
+                <span className="overs-text">{scorecard.overs} overs</span>
+              </div>
             </div>
-            <div className="rate-box">
-              <span className="rate-label">CRR</span>
-              <span className="rate-value">{scorecard.runRate.toFixed(2)}</span>
+            <div className="score-metrics">
+              <div className="rate-box">
+                <span className="rate-label">Run rate</span>
+                <span className="rate-value">{scorecard.runRate.toFixed(2)}</span>
+              </div>
+              {chase && (
+                <div className="rate-box required-rate">
+                  <span className="rate-label">Required</span>
+                  <span className="rate-value">
+                    {chase.requiredRunRate === null
+                      ? "—"
+                      : chase.requiredRunRate.toFixed(2)}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
           <div className="score-meta">
-            <span>
-              Inn {scorecard.innings} · {scorecard.battingTeam} vs {scorecard.bowlingCode}
+            <span className="innings-label">
+              Innings {scorecard.innings} <span aria-hidden="true">·</span>{" "}
+              {scorecard.battingTeam} vs {scorecard.bowlingCode}
             </span>
-            {scorecard.target !== null && (
-              <span className="target-pill">Target {scorecard.target}</span>
-            )}
+            {scorecard.target !== null && <span className="target-pill">Target {scorecard.target}</span>}
+          </div>
+
+          {chase && (
+            <p className="chase-line" aria-label="Chase requirements">
+              {chase.runsNeeded === 0 ? (
+                <strong>Target reached</strong>
+              ) : (
+                <>
+                  <strong>{chase.runsNeeded} needed</strong>
+                  <span>from {chase.ballsRemaining} balls</span>
+                </>
+              )}
+            </p>
+          )}
+
+          <div
+            className="innings-progress"
+            role="progressbar"
+            aria-label="Innings progress"
+            aria-valuemin={0}
+            aria-valuemax={120}
+            aria-valuenow={Math.min(120, scorecard.legalBalls)}
+          >
+            <span style={{ width: `${Math.min(100, (scorecard.legalBalls / 120) * 100)}%` }} />
           </div>
 
           {scorecard.result && (
@@ -94,8 +133,8 @@ export default function Scoreboard({
             </span>
           </div>
 
-          <div className="last-six" aria-label="Last 6 balls">
-            <span className="last-six-label">Last 6</span>
+          <div className="last-six" aria-label="Recent deliveries">
+            <span className="last-six-label">Recent balls</span>
             {scorecard.lastSixBalls.length === 0 ? (
               <span className="muted-small">Waiting for first ball</span>
             ) : (

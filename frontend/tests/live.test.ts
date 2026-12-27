@@ -6,6 +6,7 @@ import {
   cleanCommentaryPunctuation,
   formatOverBall,
   getBallBadge,
+  getChaseFigures,
   getShortBallTone,
   isSinceStale,
   mergeBall,
@@ -114,6 +115,30 @@ test("getBallBadge always returns explicit text labels for wickets, boundaries, 
   assert.equal(getShortBallTone("6"), "boundary");
   assert.equal(getShortBallTone("Wd"), "extra");
   assert.equal(formatOverBall(makeBall(6, { over: 2, ballInOver: 4 })), "1.4");
+});
+
+test("getChaseFigures derives the required rate and handles completed or unavailable chases", () => {
+  const chasing = {
+    innings: 2,
+    target: 121,
+    runs: 54,
+    legalBalls: 42,
+  } as MatchScorecard;
+  assert.deepEqual(getChaseFigures(chasing), {
+    runsNeeded: 67,
+    ballsRemaining: 78,
+    requiredRunRate: 67 * 6 / 78,
+  });
+  assert.deepEqual(
+    getChaseFigures({ ...chasing, runs: 121 }),
+    { runsNeeded: 0, ballsRemaining: 78, requiredRunRate: 0 }
+  );
+  assert.deepEqual(
+    getChaseFigures({ ...chasing, legalBalls: 120 }),
+    { runsNeeded: 67, ballsRemaining: 0, requiredRunRate: null }
+  );
+  assert.equal(getChaseFigures({ ...chasing, innings: 1 }), null);
+  assert.equal(getChaseFigures({ ...chasing, target: null }), null);
 });
 
 test("cursor advances only from balls received and ignores stale score summaries", () => {

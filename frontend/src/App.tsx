@@ -611,11 +611,17 @@ function MatchApp({ onNavigate }: MatchAppProps) {
   return (
     <div className="app-shell">
       <header className="top-bar">
+        <a className="skip-link" href="#main-content">
+          Skip to match content
+        </a>
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">
-            KL
+            K
           </span>
-          <span className="brand-name">Krikbuzz Live</span>
+          <span className="brand-copy">
+            <span className="brand-name">Krikbuzz</span>
+            <span className="brand-kicker">LIVE MATCH CENTRE</span>
+          </span>
         </div>
 
         {user ? (
@@ -669,7 +675,7 @@ function MatchApp({ onNavigate }: MatchAppProps) {
         </nav>
       </div>
 
-      <main className="main-content">
+      <main id="main-content" className="main-content" tabIndex={-1}>
         {connectionStatus === "offline" && (
           <div className="offline-banner" role="status" aria-live="polite">
             {lastUpdatedAt
