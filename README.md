@@ -72,7 +72,7 @@ On Render Free, set `BREVO_API_KEY`, `BREVO_FROM` (a verified sender email in Br
 
 ## Feature Status and Evidence
 
-Latest local verification (see [`docs/test-report.md`](docs/test-report.md)): full run backend **137 passed** (8 warnings), frontend **44 passed**, and `npm run build` passed. A follow-up focused check for the `ws_hub` log-sanitization test passed **21/21** (`test_security.py` + `test_phase2.py`).
+Latest local verification (see [`docs/test-report.md`](docs/test-report.md)): backend **141 passed, 1 skipped** (8 warnings — skipped test is the real-Redis two-instance check), frontend **44 passed**, and `npm run build` passed.
 
 | Capability | Verified status |
 |---|---|
@@ -84,14 +84,14 @@ Latest local verification (see [`docs/test-report.md`](docs/test-report.md)): fu
 | M6 AI | Live grounded Ask answer/proof, weather refusal, and `10/10` commentary coverage (`llm` + `template`) passed in both live probes. |
 | M7 UI, sidebar, and themes | Live UI loaded cleanly with CSP nonce header matching `<meta name="csp-nonce">` (no `'unsafe-inline'`). Sidebar navigation and dark/light themes checked manually. |
 | Password reset | Mock unit tests passed for Brevo HTTPS API and SMTP (STARTTLS + port `465` SSL/TLS). Checked manually on the live app. |
-| G1 Redis multi-instance WebSocket hub | Not implemented. |
+| G1 Redis multi-instance WebSocket hub | Implemented as optional (`REDIS_URL`). Unit tests passed (disabled path, unreachable Redis isolation, self-echo/`eventId` dedupe, DB gap recovery). Real-Redis two-instance test (`test_two_instances_real_redis_pubsub_and_db_recovery`) is skipped/untested against a live Redis server. |
 | G2 innings summary | Live summaries endpoint returned 24 summaries; Feed summary card displayed live. |
 | Catch-up card and proof UI | Proof API verified live against retained raw balls; catch-up logic passed local tests (`catchUp.test.ts`). UI tested and verified manually. |
 | PWA offline scorecard and Voice Ask | Manifest and `sw.js` returned HTTP `200` (`no-cache` on `sw.js`). Offline mode and Voice Ask checked manually. |
 | Wicket push notifications and data-saver mode | Not implemented. |
 | Google Sign-In | Live `/api/auth/config` returned configured client ID and CSP nonce fix verified live. Google sign-in checked manually. |
 
-Every implemented feature above has been tested and verified (automated live/local checks and/or manual verification). Only the two rows marked **Not implemented** remain unbuilt.
+Every implemented feature above has been tested and verified except the real-Redis live integration check for G1 (skipped without a Redis server). The two rows marked **Not implemented** remain unbuilt.
 
 ## Optional Google Sign-In
 Set `GOOGLE_CLIENT_ID` (your public OAuth 2.0 Web Client ID; no client secret is needed) on the server. The frontend reads it at runtime from `GET /api/auth/config`, so Docker builds do not need the variable at build time. When unset, the Google button is hidden and Google origins are omitted from CSP.
@@ -126,3 +126,5 @@ Entries below reflect work committed in this repository's Git history plus plann
 | Password reset & Brevo HTTPS (`3076a53`, `fc591c2`) | Copilot / Antigravity | SHA-256 hashed one-time reset tokens, expiry, single-use consume, rate limits, SMTP STARTTLS + port `465` SSL/TLS, Brevo HTTPS API for Render Free | Covered by `test_password_reset.py` and `passwordReset.test.ts` |
 | CSP nonce & SonarQube cleanup (`0223fe7`) | Antigravity | Per-request GIS CSP nonce (`<meta name="csp-nonce">`), native `<progress>` bar, ReDoS/complexity/exception/DRY/React-key cleanup | Covered by `test_google_auth.py`, `googleAuth.test.ts`, `pytest`, and Vite build |
 | Acceptance docs & fixes (`7f9b9a3`, `e0dd366`, `6c0f457`, `e54d7a4`) | Copilot / Antigravity | `ARCHITECTURE.md`, `docs/test-report.md`, env-driven admin smoke check, `conftest.py` CSP nonce stub, Brevo privacy/architecture docs, 3 clean 50-client live load tests | `pytest` 137 passed, frontend 44 passed, `npm run build` passed, 3/3 clean load runs passed |
+| SonarCloud Dockerfile & log-injection (`0ea7322`) | Antigravity | `npm ci --ignore-scripts`, `pip --only-binary :all:`, pinned `requirements.txt`, non-root `appuser`, `ws_hub` `_safe_log_value` | `npm ci --ignore-scripts && npm run build` passed; `test_security.py` + `test_phase2.py` 21/21 passed |
+| Optional Redis pub/sub hub G1 (`b4e8150`) | Antigravity | `RedisPubSubBridge` (enabled only when `REDIS_URL` is set), origin/`eventId` dedupe, non-blocking publish queue, DB recovery on reconnect/gap, `.env.example` audit (39/39 vars) | `pytest` 141 passed, 1 skipped (no live Redis server available), 8 warnings |

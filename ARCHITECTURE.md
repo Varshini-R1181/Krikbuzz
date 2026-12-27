@@ -18,6 +18,7 @@ flowchart LR
   DB["SQLAlchemy async DB<br/>SQLite local / Postgres production"]
   Sim["T20 simulator"]
   Hub["In-process WebSocket hub<br/>bounded per-client queues"]
+  Redis["Optional Redis pub/sub<br/>when REDIS_URL is set"]
   Comment["Commentary worker"]
   Summary["Innings-summary worker"]
   Ask["Ask engine"]
@@ -26,6 +27,7 @@ flowchart LR
 
   Browser -->|"REST: auth, match, prediction, chat, Ask"| API
   Browser <-->|"/ws?matchId=demo&since=seq"| Hub
+  Hub <-->|"optional cross-instance fan-out"| Redis
   API <--> DB
   Sim -->|"persist sequenced ball"| DB
   Sim -->|"non-blocking ball broadcast"| Hub
@@ -79,8 +81,18 @@ SQLAlchemy metadata creates missing tables during startup.
    received cursor.
 
 This prevents replay/live overlap from creating gaps or duplicates within one
-process, while isolating slow clients. It does not provide cross-process
-fan-out: the hub stores connections in local memory.
+process, while isolating slow clients. When `REDIS_URL` is unset, the hub
+operates purely in local memory with no Redis objects created. When `REDIS_URL`
+is set, `RedisPubSubBridge` (`backend/app/redis_hub.py`) fans out hub events
+across instances (secondary instances run with `ENABLE_SIMULATOR=false`):
+
+- Publishing uses a bounded `asyncio.Queue` and background task so Redis
+  outages or slowness never block or stop the simulator or local delivery.
+- Envelopes include `origin` (per-process ID) and `eventId` so self-echoes
+  and duplicate deliveries are skipped via a bounded `OrderedDict`.
+- On reconnect after a Redis disconnect (or when a ball `seq` gap is seen),
+  missed balls are queried from the database (`get_match_balls_since`) and
+  fanned out locally in ascending order through `broadcast_local()`.
 
 ## Authentication, password reset, and authorization
 
@@ -177,11 +189,11 @@ a bounded queue (100 messages by default). Reconnect bursts also issue
 database replay reads; the database pool is small. These are code-visible
 bottlenecks, not measured thresholds.
 
-Horizontal instances would not by themselves solve delivery: a ball broadcast
-is local to the process that generated it, and there is no Redis/pub-sub layer.
-The next architecture step would require a shared event broker, distributed
-connection/rate-limit strategy, explicit connection and database capacity
-planning, and staged load testing that includes stalled clients, reconnect
-storms, and end-to-end delivery timestamps. The recorded 50-client evidence
-measures observed inter-client arrival spread only; it does not prove the
-required absolute “every ball to every client within one second” criterion.
+Horizontal instances require `REDIS_URL` to share WebSocket broadcasts (the
+optional `RedisPubSubBridge` is implemented and unit-tested, though real-Redis
+two-instance testing remains to be executed against a live Redis server). Even
+with Redis pub/sub enabled, rate-limit state remains process-local and would
+need a distributed store, database capacity planning, and staged load testing
+with stalled clients and reconnect storms. The recorded 50-client evidence
+measures observed inter-client arrival spread and estimated delay with ±550 ms
+clock-offset uncertainty.

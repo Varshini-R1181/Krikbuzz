@@ -80,7 +80,7 @@ Smoke run ID: `960c00fe` (`backend/tests/live_smoke.py --confirm-live-writes`) �
 | M6 Ask grounded answer, proof & refusal | **PASS** | `"Who is the top scorer?"` → HTTP 200, 10 evidence seqs, proof balls verified against retained raw balls. Weather refusal → HTTP 200, `evidence=[]`, no injected number. |
 | M6 Commentary coverage | **PASS** | Both live probes matched **`10/10`** recent raw balls (`sources=['llm', 'template']`, `MISSING_COMMENTARY_SEQS=[]`). Smoke snapshot: 10 items `sources=['llm']`. |
 | M6 Ask extra refusal edge cases & throttling live | **UNTESTED** | Limited to 2 Ask calls to keep AI usage low; covered by local `pytest` suite. |
-| G1 Redis pub/sub (2 instances) | **FAIL** | Not implemented. |
+| G1 Redis pub/sub (2 instances) | **UNTESTED** *(live Redis)* | Implemented in `backend/app/redis_hub.py` (`b4e8150`), enabled only when `REDIS_URL` is set. Unit tests passed (disabled path, unreachable Redis never stops simulator, self-echo/`eventId` dedupe, DB gap recovery); `test_two_instances_real_redis_pubsub_and_db_recovery` skipped because no Redis server was available locally. |
 | G2 Innings summaries | **PASS** | HTTP 200; `24` stored summaries returned (valid `headline` and `source`). |
 | Google Sign-In runtime config | **PASS** | `GET /api/auth/config` HTTP 200; `googleClientId=configured` (value redacted). Credential flow **UNTESTED**. |
 | PWA manifest & service worker HTTP | **PASS** | `/manifest.webmanifest` HTTP 200; `/sw.js` HTTP 200 with `Cache-Control: no-cache`. Offline disconnection behavior **UNTESTED** (browser unavailable). |
@@ -143,6 +143,12 @@ To run the live browser check, start Chrome with remote debugging enabled (`chro
 - **Per-connection / per-ball hotspots observed (no app code edited):** Each WS connect runs 2 DB queries in `get_match_balls_window` on a `5+5` pool; each ball runs `max(seq)`, `max(cycle)`, full-cycle read + `prefix_matches` check, insert, scoring, `derive_next_state` over the whole cycle, and 50× `send_json` calls (one per client).
 
 ---
+
+## Optional Redis pub/sub (G1) verification (`b4e8150`)
+
+- `Set-Location backend; .\.venv\Scripts\python.exe -m pytest -q`: **PASS** — **`141 passed, 1 skipped, 8 warnings`** in `172.46s`.
+- `.env.example` audit: **39/39** `os.getenv(...)` variables in `backend/app/config.py` covered (0 missing).
+- The skipped test (`test_two_instances_real_redis_pubsub_and_db_recovery`) requires a live Redis server via `TEST_REDIS_URL` or `127.0.0.1:6379`; it was not run because no Redis server was available in this environment.
 
 ## Raw `scripts/load_test.py` output
 
