@@ -7,13 +7,15 @@ from starlette.testclient import TestClient
 
 from app.commentary import (
     CommentaryWorker,
+    get_recent_commentary,
     has_ungrounded_numbers,
     template_commentary,
 )
 from app.config import Settings
 from app.cricket import DEMO_MATCH_ID, TEAM_A, TEAM_B
+from app.demo_match import delivery_content_key
 from app.main import create_app
-from app.models import Ball, Commentary
+from app.models import Ball, Commentary, CommentaryCache
 
 
 class StubLLM:
@@ -148,6 +150,101 @@ async def test_commentary_cache_daily_cap_and_number_guard(app):
     text_bad, src_bad = await bad_worker.generate_for_ball(ball3)
     assert src_bad == "template"
     assert "500" not in text_bad
+
+
+async def test_extra_commentary_repairs_cached_and_saved_lines_without_llm(app):
+    extra_data = [
+        ("wide", 1, False),
+        ("noball", 1, False),
+        ("bye", 2, True),
+        ("legbye", 1, True),
+    ]
+    balls = [
+        {
+            "seq": i,
+            "matchId": DEMO_MATCH_ID,
+            "cycle": 1,
+            "innings": 1,
+            "over": 1,
+            "ballInOver": i,
+            "striker": TEAM_A.players[0],
+            "nonStriker": TEAM_A.players[1],
+            "bowler": TEAM_B.players[6],
+            "runsBat": 0,
+            "extraType": extra_type,
+            "extraRuns": extra_runs,
+            "wicketType": None,
+            "playerOut": None,
+            "legal": legal,
+        }
+        for i, (extra_type, extra_runs, legal) in enumerate(extra_data, start=1)
+    ]
+
+    class CountingLLM:
+        enabled = True
+
+        def __init__(self):
+            self.batch_calls = 0
+
+        def can_use(self, provider, task):
+            return True
+
+        async def generate_commentary_batch(self, balls, timeout_seconds=10.0):
+            self.batch_calls += 1
+            return {}
+
+    llm = CountingLLM()
+    worker = CommentaryWorker(
+        session_factory=app.state.session_factory,
+        hub=app.state.hub,
+        llm_client=llm,
+        script=balls,
+    )
+    async with app.state.session_factory() as session:
+        for ball in balls:
+            key = delivery_content_key(ball, worker.script_hash)
+            session.add(
+                Ball(
+                    seq=ball["seq"],
+                    match_id=DEMO_MATCH_ID,
+                    cycle=ball["cycle"],
+                    innings=ball["innings"],
+                    over=ball["over"],
+                    ball_in_over=ball["ballInOver"],
+                    striker=ball["striker"],
+                    non_striker=ball["nonStriker"],
+                    bowler=ball["bowler"],
+                    runs_bat=ball["runsBat"],
+                    extra_type=ball["extraType"],
+                    extra_runs=ball["extraRuns"],
+                    wicket_type=ball["wicketType"],
+                    player_out=ball["playerOut"],
+                    legal=ball["legal"],
+                )
+            )
+            session.add(
+                Commentary(ball_seq=ball["seq"], text="FOUR! Wrong old line.", source="llm")
+            )
+            session.add(
+                CommentaryCache(content_key=key, text="FOUR! Wrong cached line.", source="llm")
+            )
+            worker._cache[key] = "FOUR! Wrong in-memory line."
+        await session.commit()
+
+    await worker.prefetch_batch(0)
+    for ball in balls:
+        expected = template_commentary(ball)
+        line, source = await worker.generate_for_ball(ball)
+        assert (line, source) == (expected, "template")
+        event = await worker.process_ball(ball)
+        assert (event["text"], event["source"]) == (expected, "template")
+
+    saved = await get_recent_commentary(app.state.session_factory, limit=4)
+    assert {item["ballSeq"]: item["text"] for item in saved} == {
+        ball["seq"]: template_commentary(ball) for ball in balls
+    }
+    assert all(item["source"] == "template" for item in saved)
+    assert llm.batch_calls == 0
 
 
 async def _seed_match_for_ask(app) -> None:

@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.demo_match import delivery_content_key, script_hash as compute_script_hash
 from app.llm import LLMClient
-from app.models import Commentary, CommentaryCache
+from app.models import Ball, Commentary, CommentaryCache
 from app.ws_hub import WebSocketHub
 
 logger = logging.getLogger(__name__)
@@ -121,6 +121,15 @@ def template_commentary(ball: dict[str, Any]) -> str:
     if runs_bat == 0:
         return f"Dot ball from {bowler} to {striker}, good tight line."
     return f"{striker} picks up {runs_bat} run{'s' if runs_bat != 1 else ''} off {bowler}."
+
+
+def _requires_template_commentary(ball: dict[str, Any]) -> bool:
+    return ball.get("extraType", ball.get("extra_type")) in {
+        "wide",
+        "noball",
+        "bye",
+        "legbye",
+    }
 
 
 def has_ungrounded_numbers(text: str, ball: dict[str, Any]) -> bool:
@@ -286,15 +295,26 @@ class CommentaryWorker:
             self.hub.broadcast(match_id, event)
             try:
                 loop = asyncio.get_running_loop()
-                loop.create_task(self._persist_commentary(seq, text, "template"))
+                loop.create_task(
+                    self._persist_commentary(seq, text, "template", ball_payload)
+                )
             except RuntimeError:
                 pass
 
-    async def _persist_commentary(self, seq: int, text: str, source: str) -> None:
+    async def _persist_commentary(
+        self, seq: int, text: str, source: str, ball: dict[str, Any]
+    ) -> None:
         try:
             async with self.session_factory() as session:
-                if await session.get(Commentary, seq) is None:
+                existing = await session.get(Commentary, seq)
+                if existing is None:
                     session.add(Commentary(ball_seq=seq, text=text, source=source))
+                    await session.commit()
+                elif _requires_template_commentary(ball) and (
+                    existing.text != text or existing.source != "template"
+                ):
+                    existing.text = text
+                    existing.source = "template"
                     await session.commit()
         except Exception:
             logger.exception("Failed persisting template fallback commentary for seq=%s", seq)
@@ -343,12 +363,32 @@ class CommentaryWorker:
                     found[row.content_key] = row.text
         return found
 
+    async def _save_template_cache(
+        self, content_key: str, ball: dict[str, Any]
+    ) -> str:
+        text = template_commentary(ball)
+        self._cache[content_key] = text
+        async with self.session_factory() as session:
+            row = await session.get(CommentaryCache, content_key)
+            if row is None:
+                session.add(
+                    CommentaryCache(
+                        content_key=content_key, text=text, source="template"
+                    )
+                )
+                await session.commit()
+            elif row.text != text or row.source != "template":
+                row.text = text
+                row.source = "template"
+                await session.commit()
+        return text
+
     async def prefetch_batch(self, start_index: int) -> int:
         """Generate & persist validated Gemini commentary for one 20-ball batch.
 
         Returns the number of new validated lines saved to `commentary_cache`.
         """
-        if not self.script or self.llm is None:
+        if not self.script:
             return 0
 
         chunk = self.script[start_index : start_index + self.batch_size]
@@ -358,8 +398,19 @@ class CommentaryWorker:
         keyed_balls = [
             (delivery_content_key(ball, self.script_hash or None), ball) for ball in chunk
         ]
-        cached = await self._lookup_cached_keys([key for key, _ in keyed_balls])
-        uncached = [(key, ball) for key, ball in keyed_balls if key not in cached]
+        for key, ball in keyed_balls:
+            if _requires_template_commentary(ball):
+                await self._save_template_cache(key, ball)
+
+        llm_balls = [
+            (key, ball)
+            for key, ball in keyed_balls
+            if not _requires_template_commentary(ball)
+        ]
+        if not llm_balls or self.llm is None:
+            return 0
+        cached = await self._lookup_cached_keys([key for key, _ in llm_balls])
+        uncached = [(key, ball) for key, ball in llm_balls if key not in cached]
         if not uncached:
             return 0
 
@@ -392,6 +443,8 @@ class CommentaryWorker:
     async def generate_for_ball(self, ball: dict[str, Any]) -> tuple[str, str]:
         """Return cached validated LLM line if ready, else immediate template fallback."""
         content_key = delivery_content_key(ball, self.script_hash or None)
+        if _requires_template_commentary(ball):
+            return await self._save_template_cache(content_key, ball), "template"
         cached = await self._lookup_cached_text(content_key)
         if cached:
             return cached, "llm"
@@ -406,6 +459,12 @@ class CommentaryWorker:
             existing = await session.get(Commentary, seq)
             if existing is None:
                 session.add(Commentary(ball_seq=seq, text=text, source=source))
+                await session.commit()
+            elif _requires_template_commentary(ball) and (
+                existing.text != text or existing.source != "template"
+            ):
+                existing.text = text
+                existing.source = "template"
                 await session.commit()
             else:
                 text, source = existing.text, existing.source
@@ -452,11 +511,37 @@ async def get_recent_commentary(
 ) -> list[dict[str, Any]]:
     async with session_factory() as session:
         result = await session.execute(
-            select(Commentary).order_by(Commentary.ball_seq.desc()).limit(limit)
+            select(Commentary, Ball)
+            .join(Ball, Commentary.ball_seq == Ball.seq)
+            .order_by(Commentary.ball_seq.desc())
+            .limit(limit)
         )
-        rows = list(result.scalars().all())
-    rows.reverse()
-    return [
-        {"ballSeq": int(row.ball_seq), "text": row.text, "source": row.source}
-        for row in rows
-    ]
+        rows = list(result.all())
+        changed = False
+        items = []
+        for row, ball in rows:
+            if ball.extra_type in {"wide", "noball", "bye", "legbye"}:
+                expected = template_commentary(
+                    {
+                        "striker": ball.striker,
+                        "bowler": ball.bowler,
+                        "runsBat": ball.runs_bat,
+                        "extraType": ball.extra_type,
+                        "extraRuns": ball.extra_runs,
+                    }
+                )
+                if row.text != expected or row.source != "template":
+                    row.text = expected
+                    row.source = "template"
+                    changed = True
+            items.append(
+                {
+                    "ballSeq": int(row.ball_seq),
+                    "text": row.text,
+                    "source": row.source,
+                }
+            )
+        if changed:
+            await session.commit()
+    items.reverse()
+    return items

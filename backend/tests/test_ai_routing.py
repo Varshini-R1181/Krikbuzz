@@ -257,9 +257,16 @@ async def test_full_match_two_loops_batch_commentary_counts_zero_on_second_loop(
         _, src = await worker.generate_for_ball(b)
         loop1_sources.append(src)
 
+    expected_sources = [
+        "template"
+        if b.get("extraType", b.get("extra_type"))
+        in {"wide", "noball", "bye", "legbye"}
+        else "llm"
+        for b in script
+    ]
     loop1_calls = gemini_batch_calls
     assert loop1_calls == expected_batches
-    assert all(s == "llm" for s in loop1_sources)
+    assert loop1_sources == expected_sources
 
     # Verify DB persistence keyed by content.
     async with app.state.session_factory() as session:
@@ -284,7 +291,7 @@ async def test_full_match_two_loops_batch_commentary_counts_zero_on_second_loop(
         f"loop1_llm_calls={loop1_calls}, loop2_llm_calls={loop2_calls}"
     )
     assert loop2_calls == 0
-    assert all(s == "llm" for s in loop2_sources)
+    assert loop2_sources == expected_sources
 
 
 @pytest.mark.parametrize(
