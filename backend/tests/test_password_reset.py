@@ -3,9 +3,19 @@ from dataclasses import replace
 from hashlib import sha256
 import time
 
+import json
+
+import httpx
+import pytest
 from sqlalchemy import text
 
-from app.mailer import MailDeliveryError, SMTPMailer
+from app.mailer import (
+    BREVO_SEND_EMAIL_URL,
+    BrevoMailer,
+    MailDeliveryError,
+    SMTPMailer,
+    build_password_reset_mailer,
+)
 
 
 REQUESTED_MESSAGE = (
@@ -336,3 +346,65 @@ def test_smtp_mailer_uses_implicit_tls_on_port_465(test_settings, monkeypatch):
     assert captured["init"][3] is not None
     assert captured["login"] == ("test-user", "test-password")
     assert captured["message"]["To"] == "fan@example.test"
+
+
+def test_brevo_mailer_sends_https_request_with_api_key_header(test_settings):
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(201, json={"messageId": "<msg-1>"})
+
+    settings = replace(
+        test_settings,
+        brevo_api_key="xkeysib-test-secret",
+        brevo_from="Krikbuzz App <verified@example.test>",
+    )
+    token = "one-time-brevo-reset-token"
+    BrevoMailer(settings, transport=httpx.MockTransport(handler)).send_password_reset(
+        "fan@example.test", token
+    )
+
+    assert len(seen) == 1
+    req = seen[0]
+    assert str(req.url) == BREVO_SEND_EMAIL_URL
+    assert "xkeysib-test-secret" not in str(req.url)
+    assert req.headers.get("api-key") == "xkeysib-test-secret"
+    body = json.loads(req.content.decode("utf-8"))
+    assert body["sender"] == {"name": "Krikbuzz App", "email": "verified@example.test"}
+    assert body["to"] == [{"email": "fan@example.test"}]
+    assert token in body["textContent"]
+
+
+def test_brevo_mailer_reports_missing_keys_and_handles_http_errors(test_settings):
+    unconfigured = BrevoMailer(
+        replace(test_settings, brevo_api_key="", brevo_from="")
+    )
+    assert unconfigured.configured is False
+    assert unconfigured.configuration_issues == ["BREVO_API_KEY", "BREVO_FROM"]
+
+    def failing_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"message": "unauthorized"})
+
+    configured = BrevoMailer(
+        replace(
+            test_settings,
+            brevo_api_key="xkeysib-test-secret",
+            brevo_from="verified@example.test",
+        ),
+        transport=httpx.MockTransport(failing_handler),
+    )
+    with pytest.raises(MailDeliveryError) as exc_info:
+        configured.send_password_reset("fan@example.test", "secret-reset-token")
+    assert "xkeysib-test-secret" not in str(exc_info.value)
+    assert "secret-reset-token" not in str(exc_info.value)
+
+
+def test_build_password_reset_mailer_prefers_brevo_when_key_set(test_settings):
+    brevo_cfg = replace(
+        test_settings,
+        brevo_api_key="xkeysib-test-key",
+        brevo_from="verified@example.test",
+    )
+    assert isinstance(build_password_reset_mailer(brevo_cfg), BrevoMailer)
+    assert isinstance(build_password_reset_mailer(test_settings), SMTPMailer)

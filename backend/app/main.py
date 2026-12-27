@@ -16,7 +16,7 @@ from app.cricket import DEMO_MATCH_ID
 from app.db import Base, make_engine, make_session_factory
 from app.demo_match import DEMO_MATCH_SCRIPT
 from app.llm import LLMClient
-from app.mailer import SMTPMailer
+from app.mailer import build_password_reset_mailer
 from app.models import User
 from app.rate_limit import SlidingWindowRateLimiter
 from app.routes import ask as ask_routes
@@ -85,7 +85,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
         app.state.settings = cfg
-        app.state.password_reset_mailer = SMTPMailer(cfg)
+        app.state.password_reset_mailer = build_password_reset_mailer(cfg)
         app.state.engine = engine
         app.state.session_factory = session_factory
         app.state.hub = hub

@@ -51,6 +51,9 @@ class Settings:
     smtp_password: str = ""
     smtp_from: str = ""
     smtp_timeout_seconds: float = 10.0
+    brevo_api_key: str = ""
+    brevo_from: str = ""
+    brevo_from_name: str = "Krikbuzz Live"
 
 
 def _parse_bool(value: str, default: bool = True) -> bool:
@@ -107,6 +110,9 @@ def load_settings() -> Settings:
     smtp_password = os.getenv("SMTP_PASSWORD", "")
     smtp_from = os.getenv("SMTP_FROM", "").strip()
     smtp_timeout_seconds = float(os.getenv("SMTP_TIMEOUT_SECONDS", "10"))
+    brevo_api_key = os.getenv("BREVO_API_KEY", "").strip()
+    brevo_from = os.getenv("BREVO_FROM", "").strip() or smtp_from
+    brevo_from_name = os.getenv("BREVO_FROM_NAME", "Krikbuzz Live").strip() or "Krikbuzz Live"
 
     return Settings(
         env=env,
@@ -144,4 +150,7 @@ def load_settings() -> Settings:
         smtp_password=smtp_password,
         smtp_from=smtp_from,
         smtp_timeout_seconds=smtp_timeout_seconds,
+        brevo_api_key=brevo_api_key,
+        brevo_from=brevo_from,
+        brevo_from_name=brevo_from_name,
     )
