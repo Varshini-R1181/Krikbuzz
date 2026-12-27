@@ -1,4 +1,5 @@
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
@@ -6,11 +7,13 @@ from sqlalchemy import select
 from app.cricket import DEMO_MATCH_ID, TEAM_A, TEAM_B
 from app.models import Ball, Prediction
 from app.predictions import (
+    acquire_prediction_lock,
     calculate_points,
     get_open_prediction_window,
     runs_to_bucket,
     score_completed_overs,
 )
+import app.routes.predictions as prediction_routes
 
 
 async def _signup_token(client, email: str, name: str) -> str:
@@ -432,3 +435,42 @@ async def test_prediction_races_first_delivery_atomically(app, client):
 
     pred_res = await pred_task
     assert pred_res.status_code == 409
+
+
+async def test_prediction_uses_simulator_advisory_lock_key(app, client, monkeypatch):
+    token = await _signup_token(client, "pg-lock-key@example.com", "PgLockKey")
+    acquired_keys = []
+
+    async def record_lock(_db, lock_key):
+        acquired_keys.append(lock_key)
+
+    monkeypatch.setattr(prediction_routes, "acquire_prediction_lock", record_lock)
+    response = await client.post(
+        "/api/matches/demo/predictions",
+        json={"innings": 1, "over": 1, "bucket": "0-5"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 201
+    assert acquired_keys == [app.state.simulator._pg_lock_key]
+
+
+async def test_prediction_advisory_lock_is_transaction_scoped():
+    class PostgresSession:
+        def __init__(self):
+            self.transaction_active = True
+            self.executed = []
+
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+
+        async def execute(self, statement, parameters):
+            assert self.transaction_active
+            self.executed.append((str(statement), parameters))
+
+    session = PostgresSession()
+    await acquire_prediction_lock(session, 0x12345678)
+
+    assert session.executed == [
+        ("SELECT pg_advisory_xact_lock(:lock_key)", {"lock_key": 0x12345678})
+    ]

@@ -9,6 +9,7 @@ from app.auth import get_current_user, get_db
 from app.cricket import MAX_OVERS, TEAMS_BY_MATCH
 from app.models import Prediction, User
 from app.predictions import (
+    acquire_prediction_lock,
     classify_window_mismatch,
     get_leaderboard,
     get_open_prediction_window,
@@ -46,6 +47,7 @@ async def create_prediction(
     # with the first delivery locking that over.
     simulator = request.app.state.simulator
     async with simulator.lock:
+        await acquire_prediction_lock(db, simulator._pg_lock_key)
         current_cycle, cycle_balls = await load_current_cycle_balls(db, match_id)
         window = get_open_prediction_window(cycle_balls, current_cycle, match_id)
 

@@ -6,7 +6,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cricket import MAX_LEGAL_BALLS, MAX_OVERS, MAX_WICKETS, ball_total_runs
@@ -14,6 +14,16 @@ from app.models import Ball, Prediction, User
 from app.simulator import derive_next_state
 
 BUCKETS: tuple[str, ...] = ("0-5", "6-10", "11+")
+
+
+async def acquire_prediction_lock(session: AsyncSession, lock_key: int) -> None:
+    """Share the simulator's transaction-scoped match lock on PostgreSQL."""
+    bind = session.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(:lock_key)"),
+            {"lock_key": lock_key},
+        )
 
 
 @dataclass(frozen=True)
