@@ -38,6 +38,7 @@ import {
   buildWsUrl,
   calcBackoffMs,
   mergeBall,
+  mergeBallSnapshot,
   parseBallMessage,
   pickNewerScorecard,
 } from "./lib/live";
@@ -408,8 +409,11 @@ function MatchApp({ onNavigate, theme, onToggleTheme }: MatchAppProps) {
             "You were away longer than the 12-cycle history limit. Reloaded the latest match feed."
           );
           const fresh = await fetchBallsWindow(MATCH_ID, 0);
-          const nextBalls = fresh.balls.slice(-180);
-          lastSeqRef.current = advanceCursorFromBalls(0, fresh.balls);
+          const nextBalls = mergeBallSnapshot(fresh.balls, latestBallsRef.current);
+          lastSeqRef.current = advanceCursorFromBalls(
+            lastSeqRef.current,
+            nextBalls
+          );
           if (nextBalls.length > 0) {
             const tail = nextBalls[nextBalls.length - 1];
             lastOverKeyRef.current = `${tail.cycle}-${tail.innings}-${tail.over}`;
@@ -419,21 +423,19 @@ function MatchApp({ onNavigate, theme, onToggleTheme }: MatchAppProps) {
           setBallsError(null);
           return;
         }
-        // Advance cursor synchronously from received balls before WS connects.
-        lastSeqRef.current = replaceExisting
-          ? advanceCursorFromBalls(0, result.balls)
-          : advanceCursorFromBalls(lastSeqRef.current, result.balls);
-        if (result.balls.length > 0) {
-          const tail = result.balls[result.balls.length - 1];
-          lastOverKeyRef.current = `${tail.cycle}-${tail.innings}-${tail.over}`;
-        }
         let nextBalls = latestBallsRef.current;
         if (replaceExisting) {
-          nextBalls = result.balls.slice(-180);
+          nextBalls = mergeBallSnapshot(result.balls, latestBallsRef.current);
         } else {
           for (const ball of result.balls) {
             nextBalls = mergeBall(nextBalls, ball).balls;
           }
+        }
+        // Advance only from received balls, and never regress during resync.
+        lastSeqRef.current = advanceCursorFromBalls(lastSeqRef.current, nextBalls);
+        if (nextBalls.length > 0) {
+          const tail = nextBalls[nextBalls.length - 1];
+          lastOverKeyRef.current = `${tail.cycle}-${tail.innings}-${tail.over}`;
         }
         setBalls(nextBalls);
         if (replaceExisting || result.balls.length > 0) {

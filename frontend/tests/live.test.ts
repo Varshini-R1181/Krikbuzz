@@ -10,6 +10,7 @@ import {
   getShortBallTone,
   isSinceStale,
   mergeBall,
+  mergeBallSnapshot,
   parseBallMessage,
   pickNewerScorecard,
 } from "../src/lib/live.ts";
@@ -74,6 +75,41 @@ test("mergeBall suppresses duplicates, preserves ordering, and caps retained fee
   // Max item cap keeps newest deliveries.
   const capped = mergeBall(ooo.balls, makeBall(4), 2);
   assert.deepEqual(capped.balls.map((b) => b.seq), [3, 4]);
+});
+
+test("mergeBallSnapshot replaces stale history but keeps new-cycle balls received during resync", () => {
+  const snapshot = [
+    makeBall(500, { cycle: 4 }),
+    makeBall(501, { cycle: 4 }),
+  ];
+  const current = [
+    makeBall(480, { cycle: 3 }),
+    makeBall(501, { cycle: 4 }),
+    makeBall(502, { cycle: 5 }),
+    makeBall(503, { cycle: 5 }),
+  ];
+
+  assert.deepEqual(
+    mergeBallSnapshot(snapshot, current).map((ball) => [ball.seq, ball.cycle]),
+    [[500, 4], [501, 4], [502, 5], [503, 5]]
+  );
+});
+
+test("mergeBallSnapshot deduplicates overlapping REST and live balls after retention reset", () => {
+  const snapshot = [
+    makeBall(900, { cycle: 8 }),
+    makeBall(901, { cycle: 8 }),
+  ];
+  const current = [
+    makeBall(850, { cycle: 7 }),
+    makeBall(901, { cycle: 8, runsBat: 6 }),
+    makeBall(902, { cycle: 8 }),
+  ];
+
+  assert.deepEqual(
+    mergeBallSnapshot(snapshot, current).map((ball) => ball.seq),
+    [900, 901, 902]
+  );
 });
 
 test("getBallBadge always returns explicit text labels for wickets, boundaries, and extras", () => {

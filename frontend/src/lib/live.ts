@@ -62,6 +62,39 @@ export function mergeBall(
 }
 
 /**
+ * Replace retained history with a REST snapshot while preserving newer balls
+ * that arrived over the live connection during the fetch.
+ */
+export function mergeBallSnapshot(
+  snapshot: BallMessage[],
+  current: BallMessage[],
+  maxItems = MAX_FEED_BALLS
+): BallMessage[] {
+  const bySeq = new Map<number, BallMessage>();
+  let snapshotLastSeq = 0;
+  let snapshotCycle = 0;
+
+  for (const ball of snapshot) {
+    bySeq.set(ball.seq, ball);
+    snapshotLastSeq = Math.max(snapshotLastSeq, ball.seq);
+    snapshotCycle = Math.max(snapshotCycle, ball.cycle);
+  }
+
+  for (const ball of current) {
+    if (
+      (ball.seq > snapshotLastSeq || ball.cycle > snapshotCycle) &&
+      !bySeq.has(ball.seq)
+    ) {
+      bySeq.set(ball.seq, ball);
+    }
+  }
+
+  return [...bySeq.values()]
+    .sort((a, b) => a.seq - b.seq)
+    .slice(-maxItems);
+}
+
+/**
  * Build WebSocket URL pointing at the current host for `/ws?matchId=<id>&since=<seq>`.
  */
 export function buildWsUrl(matchId: string, since: number): string {
