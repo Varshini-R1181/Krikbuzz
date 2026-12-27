@@ -64,6 +64,31 @@ const TABS: { id: TabId; label: string }[] = [
   { id: "table", label: "Table" },
 ];
 
+const TAB_ICON_PATHS: Record<TabId, string> = {
+  feed: "M4 7h16M4 12h11M4 17h16M18 10l3 2-3 2",
+  predict: "M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
+  chat: "M20 11.5a7.5 7.5 0 0 1-7.5 7.5 8 8 0 0 1-3.6-.85L4 20l1.25-4.05A7.5 7.5 0 1 1 20 11.5Z",
+  ask: "M9.5 9a2.5 2.5 0 1 1 4.1 1.9c-1.05.9-1.6 1.25-1.6 2.6m0 3h.01M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z",
+  table: "M4 5h16v14H4zM4 10h16M10 5v14m5-14v14",
+};
+
+function TabIcon({ id }: { id: TabId }) {
+  return (
+    <svg
+      className="sidebar-icon"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={TAB_ICON_PATHS[id]} />
+    </svg>
+  );
+}
+
 export default function App() {
   const [route, setRoute] = useState<AppRoute>(() =>
     typeof window !== "undefined" ? resolveRoute(window.location.pathname) : "match"
@@ -100,6 +125,20 @@ interface MatchAppProps {
 function MatchApp({ onNavigate }: MatchAppProps) {
   const [initialSnapshot] = useState(() => loadOfflineSnapshot());
   const [activeTab, setActiveTab] = useState<TabId>("feed");
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [compactNavigation, setCompactNavigation] = useState(
+    () => typeof window !== "undefined" && window.matchMedia("(max-width: 959px)").matches
+  );
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  const tabScrollPositionsRef = useRef<Record<TabId, number>>({
+    feed: 0,
+    predict: 0,
+    chat: 0,
+    ask: 0,
+    table: 0,
+  });
   const [scorecard, setScorecard] = useState<MatchScorecard | null>(
     () => initialSnapshot?.scorecard ?? null
   );
@@ -142,6 +181,57 @@ function MatchApp({ onNavigate }: MatchAppProps) {
   const [catchUp, setCatchUp] = useState<CatchUpSummary | null>(null);
   const [highlightedBallSeq, setHighlightedBallSeq] = useState<number | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const breakpoint = window.matchMedia("(max-width: 959px)");
+    const updateNavigationMode = () => {
+      setCompactNavigation(breakpoint.matches);
+      if (!breakpoint.matches) setSidebarOpen(false);
+    };
+    breakpoint.addEventListener("change", updateNavigationMode);
+    return () => breakpoint.removeEventListener("change", updateNavigationMode);
+  }, []);
+
+  useEffect(() => {
+    sidebarRef.current?.toggleAttribute("inert", compactNavigation && !sidebarOpen);
+  }, [compactNavigation, sidebarOpen]);
+
+  useEffect(() => {
+    if (!sidebarOpen || !compactNavigation) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    sidebarRef.current?.querySelector<HTMLButtonElement>("[data-section-active='true']")?.focus();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setSidebarOpen(false);
+        menuButtonRef.current?.focus();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const controls = Array.from(
+        sidebarRef.current?.querySelectorAll<HTMLButtonElement>(
+          "button:not(:disabled)"
+        ) ?? []
+      );
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (!first || !last) return;
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [compactNavigation, sidebarOpen]);
 
   // Never initialize cursor from cached scorecard summary — only from cached balls actually received.
   const lastSeqRef = useRef<number>(
@@ -582,6 +672,18 @@ function MatchApp({ onNavigate }: MatchAppProps) {
     return true;
   }, []);
 
+  function selectTab(tab: TabId) {
+    tabScrollPositionsRef.current[activeTab] = window.scrollY;
+    setActiveTab(tab);
+    if (compactNavigation && sidebarOpen) {
+      setSidebarOpen(false);
+      menuButtonRef.current?.focus();
+    }
+    window.requestAnimationFrame(() => {
+      window.scrollTo({ top: tabScrollPositionsRef.current[tab], behavior: "auto" });
+    });
+  }
+
   useEffect(() => {
     return () => {
       if (highlightTimerRef.current !== null) {
@@ -643,53 +745,131 @@ function MatchApp({ onNavigate }: MatchAppProps) {
         )}
       </header>
 
-      <div className="sticky-head">
-        <Scoreboard
-          scorecard={scorecard}
-          loading={matchLoading}
-          error={matchError}
-          connectionStatus={connectionStatus}
-          onRetry={() => {
-            setMatchLoading(true);
-            void loadMatch();
-          }}
-        />
-
-        <nav className="tab-bar" role="tablist" aria-label="Match views">
-          {TABS.map((tab, index) => {
-            const isActive = activeTab === tab.id;
-            return (
+      <div className={`match-workspace${sidebarCollapsed ? " match-workspace-collapsed" : ""}`}>
+        <div className="match-rail">
+          <div className="sticky-head">
+            <div className="match-toolbar">
               <button
-                key={tab.id}
+                ref={menuButtonRef}
                 type="button"
-                role="tab"
-                id={`tab-${tab.id}`}
-                aria-selected={isActive}
-                aria-controls={`panel-${tab.id}`}
-                tabIndex={isActive ? 0 : -1}
-                className={`tab-btn ${isActive ? "tab-btn-active" : ""}`}
-                onClick={() => setActiveTab(tab.id)}
-                onKeyDown={(event) => {
-                  let nextIndex: number | null = null;
-                  if (event.key === "ArrowRight") nextIndex = (index + 1) % TABS.length;
-                  if (event.key === "ArrowLeft") nextIndex = (index - 1 + TABS.length) % TABS.length;
-                  if (event.key === "Home") nextIndex = 0;
-                  if (event.key === "End") nextIndex = TABS.length - 1;
-                  if (nextIndex === null) return;
-                  event.preventDefault();
-                  const nextTab = TABS[nextIndex];
-                  setActiveTab(nextTab.id);
-                  document.getElementById(`tab-${nextTab.id}`)?.focus();
-                }}
+                className="mobile-menu-button"
+                aria-label="Open match sections"
+                aria-expanded={sidebarOpen}
+                aria-controls="match-sidebar"
+                onClick={() => setSidebarOpen(true)}
               >
-                {tab.label}
+                <svg
+                  viewBox="0 0 24 24"
+                  width="20"
+                  height="20"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  aria-hidden="true"
+                >
+                  <path d="M4 6h16M4 12h16M4 18h16" />
+                </svg>
+                <span>Sections</span>
               </button>
-            );
-          })}
-        </nav>
-      </div>
+            </div>
+            <Scoreboard
+              scorecard={scorecard}
+              loading={matchLoading}
+              error={matchError}
+              connectionStatus={connectionStatus}
+              onRetry={() => {
+                setMatchLoading(true);
+                void loadMatch();
+              }}
+            />
+          </div>
 
-      <main id="main-content" className="main-content" tabIndex={-1}>
+          {sidebarOpen && compactNavigation && (
+            <button
+              type="button"
+              className="sidebar-scrim"
+              aria-label="Close match sections"
+              onClick={() => {
+                setSidebarOpen(false);
+                menuButtonRef.current?.focus();
+              }}
+            />
+          )}
+          <aside
+            ref={sidebarRef}
+            id="match-sidebar"
+            className={`section-sidebar${sidebarOpen && compactNavigation ? " section-sidebar-open" : ""}${sidebarCollapsed && !compactNavigation ? " section-sidebar-collapsed" : ""}`}
+            aria-label="Match sections"
+            aria-hidden={compactNavigation && !sidebarOpen}
+          >
+            <div className="sidebar-heading">
+              {compactNavigation ? (
+                <span className="sidebar-title">MATCH SECTIONS</span>
+              ) : !sidebarCollapsed ? (
+                <span className="sidebar-title">MATCH CENTRE</span>
+              ) : null}
+              {compactNavigation ? (
+                <button
+                  type="button"
+                  className="sidebar-close-button"
+                  aria-label="Close match sections"
+                  onClick={() => {
+                    setSidebarOpen(false);
+                    menuButtonRef.current?.focus();
+                  }}
+                >
+                  <span aria-hidden="true">×</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="sidebar-collapse-button"
+                  aria-label={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"}
+                  aria-expanded={!sidebarCollapsed}
+                  onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="18"
+                    height="18"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d={sidebarCollapsed ? "m9 18 6-6-6-6" : "m15 18-6-6 6-6"} />
+                  </svg>
+                </button>
+              )}
+            </div>
+            <nav className="section-nav" aria-label="Match sections">
+              {TABS.map((tab) => {
+                const isActive = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    className={`section-nav-button${isActive ? " section-nav-button-active" : ""}`}
+                    data-section-active={isActive}
+                    aria-current={isActive ? "page" : undefined}
+                    aria-controls={`panel-${tab.id}`}
+                    aria-label={tab.label}
+                    title={sidebarCollapsed && !compactNavigation ? tab.label : undefined}
+                    onClick={() => selectTab(tab.id)}
+                  >
+                    <TabIcon id={tab.id} />
+                    <span className="sidebar-label">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          </aside>
+        </div>
+
+        <main id="main-content" className="main-content" tabIndex={-1}>
         {connectionStatus === "offline" && (
           <div className="offline-banner" role="status" aria-live="polite">
             {lastUpdatedAt
@@ -755,86 +935,77 @@ function MatchApp({ onNavigate }: MatchAppProps) {
             )}
           </section>
         )}
-        <div id="panel-feed" role="tabpanel" aria-labelledby="tab-feed" hidden={activeTab !== "feed"}>
-          {activeTab === "feed" && (
-            <FeedTab
-              balls={balls}
-              commentaryBySeq={commentaryBySeq}
-              summaries={summaries}
-              loading={ballsLoading}
-              error={ballsError}
-              highlightedSeq={highlightedBallSeq}
-              onRetry={() => {
-                void loadInitialBalls();
-                void loadMatch();
-                void loadCommentary();
-                void loadSummaries();
-              }}
-            />
-          )}
+        <div id="panel-feed" className="match-panel" hidden={activeTab !== "feed"}>
+          <FeedTab
+            balls={balls}
+            commentaryBySeq={commentaryBySeq}
+            summaries={summaries}
+            loading={ballsLoading}
+            error={ballsError}
+            highlightedSeq={highlightedBallSeq}
+            onRetry={() => {
+              void loadInitialBalls();
+              void loadMatch();
+              void loadCommentary();
+              void loadSummaries();
+            }}
+          />
         </div>
 
-        <div id="panel-predict" role="tabpanel" aria-labelledby="tab-predict" hidden={activeTab !== "predict"}>
-          {activeTab === "predict" && (
-            <PredictTab
-              matchId={MATCH_ID}
-              user={user}
-              token={token}
-              openWindow={openWindow}
-              loading={lbLoading}
-              error={lbError}
-              onRetry={() => {
-                setLbLoading(true);
-                void loadLeaderboard();
-              }}
-              onRequestAuth={() => setAuthModalOpen(true)}
-              onPredicted={() => {
-                void loadLeaderboard();
-              }}
-            />
-          )}
+        <div id="panel-predict" className="match-panel" hidden={activeTab !== "predict"}>
+          <PredictTab
+            matchId={MATCH_ID}
+            user={user}
+            token={token}
+            openWindow={openWindow}
+            loading={lbLoading}
+            error={lbError}
+            onRetry={() => {
+              setLbLoading(true);
+              void loadLeaderboard();
+            }}
+            onRequestAuth={() => setAuthModalOpen(true)}
+            onPredicted={() => {
+              void loadLeaderboard();
+            }}
+          />
         </div>
 
-        <div id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" hidden={activeTab !== "chat"}>
-          {activeTab === "chat" && (
-            <ChatTab
-              matchId={MATCH_ID}
-              messages={chatMessages}
-              loading={chatLoading}
-              error={chatError}
-              user={user}
-              token={token}
-              onRetry={() => {
-                setChatLoading(true);
-                void loadChat();
-              }}
-              onRequestAuth={() => setAuthModalOpen(true)}
-              onMessageSent={appendChatMessage}
-            />
-          )}
+        <div id="panel-chat" className="match-panel" hidden={activeTab !== "chat"}>
+          <ChatTab
+            matchId={MATCH_ID}
+            messages={chatMessages}
+            loading={chatLoading}
+            error={chatError}
+            user={user}
+            token={token}
+            onRetry={() => {
+              setChatLoading(true);
+              void loadChat();
+            }}
+            onRequestAuth={() => setAuthModalOpen(true)}
+            onMessageSent={appendChatMessage}
+          />
         </div>
 
-        <div id="panel-ask" role="tabpanel" aria-labelledby="tab-ask" hidden={activeTab !== "ask"}>
-          {activeTab === "ask" && (
-            <AskTab matchId={MATCH_ID} token={token} onJumpToBall={handleJumpToBall} />
-          )}
+        <div id="panel-ask" className="match-panel" hidden={activeTab !== "ask"}>
+          <AskTab matchId={MATCH_ID} token={token} onJumpToBall={handleJumpToBall} />
         </div>
 
-        <div id="panel-table" role="tabpanel" aria-labelledby="tab-table" hidden={activeTab !== "table"}>
-          {activeTab === "table" && (
-            <TableTab
-              entries={leaderboard}
-              loading={lbLoading}
-              error={lbError}
-              currentUserId={user?.id ?? null}
-              onRetry={() => {
-                setLbLoading(true);
-                void loadLeaderboard();
-              }}
-            />
-          )}
+        <div id="panel-table" className="match-panel" hidden={activeTab !== "table"}>
+          <TableTab
+            entries={leaderboard}
+            loading={lbLoading}
+            error={lbError}
+            currentUserId={user?.id ?? null}
+            onRetry={() => {
+              setLbLoading(true);
+              void loadLeaderboard();
+            }}
+          />
         </div>
-      </main>
+        </main>
+      </div>
 
       <LegalFooter activeRoute="match" onNavigate={onNavigate} />
 

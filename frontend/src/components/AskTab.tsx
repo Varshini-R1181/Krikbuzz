@@ -13,6 +13,7 @@ import {
   MAX_QUESTION_LENGTH,
   type SpeechRecognitionLike,
 } from "../lib/speech";
+import { getAskMascotState, type AskMascotState } from "../lib/ask-mascot";
 import type { AskResponse } from "../lib/types";
 
 interface AskTabProps {
@@ -27,6 +28,35 @@ const SUGGESTIONS = [
   "What is the current score?",
   "What happened in the last over?",
 ];
+
+function AskMascot({ state }: { state: AskMascotState }) {
+  return (
+    <svg
+      className={`ask-mascot ask-mascot--${state}`}
+      viewBox="0 0 128 128"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path className="mascot-shadow" d="M22 116c7-8 77-8 84 0v4H22z" />
+      <path className="mascot-arm mascot-arm-left" d="M36 76 23 88l9 9 14-12" />
+      <path className="mascot-arm mascot-arm-right" d="m92 76 13 12-9 9-14-12" />
+      <path className="mascot-body" d="M38 72c7-8 45-8 52 0l7 34H31z" />
+      <path className="mascot-shirt-mark" d="m64 79 5 7-5 9-5-9z" />
+      <path className="mascot-leg" d="m48 103-3 12h12l3-12m13 0 3 12h12l-3-12" />
+      <path className="mascot-face" d="M34 39c0-18 12-29 30-29s30 11 30 29v18c0 18-12 30-30 30S34 75 34 57z" />
+      <path className="mascot-cap" d="M30 34c2-20 15-30 34-30s32 10 34 30l-9 6H39z" />
+      <path className="mascot-cap-brim" d="M36 35c14-7 42-7 58 0-3 6-10 9-19 8H52c-8 0-13-3-16-8" />
+      <path className="mascot-eye" d="M49 51v5m30-5v5" />
+      <path className="mascot-mouth" d="M54 69q10 9 20 0" />
+      <path className="mascot-mouth-open" d="M55 67q9 14 18 0-2 12-9 12t-9-12" />
+      <path className="mascot-listen-wave" d="M101 42q10 10 0 20m7-26q15 16 0 32" />
+      <path className="mascot-think-mark" d="M103 43c0-6 11-7 11 0 0 5-6 5-6 10m0 6v1" />
+      <path className="mascot-unsure-mark" d="M102 44c0-7 13-7 13 0 0 5-7 6-7 12m0 6v1" />
+      <path className="mascot-refusal-mark" d="m101 44 14 14m0-14-14 14" />
+      <path className="mascot-sparkle" d="m108 34 2-6 2 6 6 2-6 2-2 6-2-6-6-2z" />
+    </svg>
+  );
+}
 
 export default function AskTab({ matchId, token, onJumpToBall }: AskTabProps) {
   const [question, setQuestion] = useState("");
@@ -135,6 +165,9 @@ export default function AskTab({ matchId, token, onJumpToBall }: AskTabProps) {
     void submitQuestion(question);
   }
 
+  const latestResponse = history[0]?.response ?? null;
+  const mascotState = getAskMascotState({ asking, listening, error, response: latestResponse });
+
   return (
     <section className="panel ask-panel" aria-label="Ask the match">
       <div className="predict-head">
@@ -144,6 +177,13 @@ export default function AskTab({ matchId, token, onJumpToBall }: AskTabProps) {
       <p className="muted-copy">
         Answers are computed directly from stored balls — tap Show proof to inspect the deliveries used.
       </p>
+
+      <div className={`ask-mascot-stage ask-mascot-stage--${mascotState}`}>
+        <AskMascot state={mascotState} />
+        {latestResponse && !asking && !error && (
+          <div className="ask-speech-bubble">{latestResponse.answer}</div>
+        )}
+      </div>
 
       <div className="suggestion-grid" aria-label="Example questions">
         {SUGGESTIONS.map((item) => (
@@ -230,7 +270,7 @@ export default function AskTab({ matchId, token, onJumpToBall }: AskTabProps) {
             return (
               <article key={`${idx}-${entry.question}`} className="ask-card">
                 <p className="ask-q">{entry.question}</p>
-                <p className="ask-a">{entry.response.answer}</p>
+                {idx > 0 && <p className="ask-a">{entry.response.answer}</p>}
                 {proof && proof.balls.length > 0 && (
                   <div className="proof-block">
                     <button

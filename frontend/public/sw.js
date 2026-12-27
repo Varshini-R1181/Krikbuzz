@@ -4,7 +4,7 @@
  * - Uses network-first so a new deploy replaces old cached files with no stale app.
  */
 
-const CACHE_NAME = "krikbuzz-shell-v4";
+const CACHE_NAME = "krikbuzz-shell-v5";
 const APP_SHELL_URLS = [
   "/",
   "/index.html",
