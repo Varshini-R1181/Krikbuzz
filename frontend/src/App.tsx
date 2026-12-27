@@ -655,7 +655,7 @@ function MatchApp({ onNavigate }: MatchAppProps) {
         />
 
         <nav className="tab-bar" role="tablist" aria-label="Match views">
-          {TABS.map((tab) => {
+          {TABS.map((tab, index) => {
             const isActive = activeTab === tab.id;
             return (
               <button
@@ -665,8 +665,21 @@ function MatchApp({ onNavigate }: MatchAppProps) {
                 id={`tab-${tab.id}`}
                 aria-selected={isActive}
                 aria-controls={`panel-${tab.id}`}
+                tabIndex={isActive ? 0 : -1}
                 className={`tab-btn ${isActive ? "tab-btn-active" : ""}`}
                 onClick={() => setActiveTab(tab.id)}
+                onKeyDown={(event) => {
+                  let nextIndex: number | null = null;
+                  if (event.key === "ArrowRight") nextIndex = (index + 1) % TABS.length;
+                  if (event.key === "ArrowLeft") nextIndex = (index - 1 + TABS.length) % TABS.length;
+                  if (event.key === "Home") nextIndex = 0;
+                  if (event.key === "End") nextIndex = TABS.length - 1;
+                  if (nextIndex === null) return;
+                  event.preventDefault();
+                  const nextTab = TABS[nextIndex];
+                  setActiveTab(nextTab.id);
+                  document.getElementById(`tab-${nextTab.id}`)?.focus();
+                }}
               >
                 {tab.label}
               </button>
@@ -741,8 +754,8 @@ function MatchApp({ onNavigate }: MatchAppProps) {
             )}
           </section>
         )}
-        {activeTab === "feed" && (
-          <div id="panel-feed" role="tabpanel" aria-labelledby="tab-feed">
+        <div id="panel-feed" role="tabpanel" aria-labelledby="tab-feed" hidden={activeTab !== "feed"}>
+          {activeTab === "feed" && (
             <FeedTab
               balls={balls}
               commentaryBySeq={commentaryBySeq}
@@ -757,11 +770,11 @@ function MatchApp({ onNavigate }: MatchAppProps) {
                 void loadSummaries();
               }}
             />
-          </div>
-        )}
+          )}
+        </div>
 
-        {activeTab === "predict" && (
-          <div id="panel-predict" role="tabpanel" aria-labelledby="tab-predict">
+        <div id="panel-predict" role="tabpanel" aria-labelledby="tab-predict" hidden={activeTab !== "predict"}>
+          {activeTab === "predict" && (
             <PredictTab
               matchId={MATCH_ID}
               user={user}
@@ -778,11 +791,11 @@ function MatchApp({ onNavigate }: MatchAppProps) {
                 void loadLeaderboard();
               }}
             />
-          </div>
-        )}
+          )}
+        </div>
 
-        {activeTab === "chat" && (
-          <div id="panel-chat" role="tabpanel" aria-labelledby="tab-chat">
+        <div id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" hidden={activeTab !== "chat"}>
+          {activeTab === "chat" && (
             <ChatTab
               matchId={MATCH_ID}
               messages={chatMessages}
@@ -797,17 +810,17 @@ function MatchApp({ onNavigate }: MatchAppProps) {
               onRequestAuth={() => setAuthModalOpen(true)}
               onMessageSent={appendChatMessage}
             />
-          </div>
-        )}
+          )}
+        </div>
 
-        {activeTab === "ask" && (
-          <div id="panel-ask" role="tabpanel" aria-labelledby="tab-ask">
+        <div id="panel-ask" role="tabpanel" aria-labelledby="tab-ask" hidden={activeTab !== "ask"}>
+          {activeTab === "ask" && (
             <AskTab matchId={MATCH_ID} token={token} onJumpToBall={handleJumpToBall} />
-          </div>
-        )}
+          )}
+        </div>
 
-        {activeTab === "table" && (
-          <div id="panel-table" role="tabpanel" aria-labelledby="tab-table">
+        <div id="panel-table" role="tabpanel" aria-labelledby="tab-table" hidden={activeTab !== "table"}>
+          {activeTab === "table" && (
             <TableTab
               entries={leaderboard}
               loading={lbLoading}
@@ -818,8 +831,8 @@ function MatchApp({ onNavigate }: MatchAppProps) {
                 void loadLeaderboard();
               }}
             />
-          </div>
-        )}
+          )}
+        </div>
       </main>
 
       <LegalFooter activeRoute="match" onNavigate={onNavigate} />

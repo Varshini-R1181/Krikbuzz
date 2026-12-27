@@ -22,9 +22,12 @@ export default function LegalPage({ page, onNavigate }: LegalPageProps) {
           }}
         >
           <span className="brand-mark" aria-hidden="true">
-            KL
+            K
           </span>
-          <span className="brand-name">Krikbuzz Live</span>
+          <span className="brand-copy">
+            <span className="brand-name">Krikbuzz</span>
+            <span className="brand-kicker">LIVE MATCH CENTRE</span>
+          </span>
         </a>
 
         <a
