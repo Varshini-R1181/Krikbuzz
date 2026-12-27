@@ -94,8 +94,8 @@ The first pytest/build commands were invoked from the repository root, where the
 |---|---|---|
 | README feature status and AI usage log | **PASS** | Both sections are present in `README.md`. |
 | `.env.example` | **PASS** | File exists; values were not read or reproduced. |
-| README setup instructions and test logins | **FAIL** | No setup or test-login section was found in `README.md`. |
-| `ARCHITECTURE.md` | **FAIL** | No such file exists in this worktree. |
+| README setup instructions and test accounts | **PASS** | README now has PowerShell setup steps, private `.env` guidance, fan self-signup instructions, and admin account seeding through `ADMIN_EMAIL`/`ADMIN_PASSWORD`. No shared passwords are published, per user choice. |
+| `ARCHITECTURE.md` | **PASS** | Documents the implemented runtime/data-flow diagram, schema, replay/reconnect, AI boundaries, trade-offs, and code-evidenced 100,000-fan bottlenecks. |
 | Public repository and creation date | **UNTESTED** | Not verified through GitHub metadata. |
 | Live link responds to anonymous requests | **PASS** | Anonymous health, match, feed, commentary, and SPA requests succeeded. |
 | Exact private/incognito walkthrough | **UNTESTED** | A separate private/incognito browser session was not created. |
@@ -110,10 +110,13 @@ The first pytest/build commands were invoked from the repository root, where the
 - The auth API exposes no account-delete route, so the three synthetic test accounts, prediction, and six accepted chat rows remain in the live database. No existing user was modified.
 - The demo match continued its normal automatic simulation during observation. No simulator/admin endpoint was called, and no deployment configuration or production match state was manually changed.
 - The test submitted two Ask questions, five benign chat messages plus one blocked phrase, and one separate chat-broadcast message. Background commentary is automatic; provider-side LLM calls were not observable, and no additional AI requests were made for load or PWA checks.
-- Only `backend/tests/live_smoke.py` and this report are intended repository changes. No application code, backend/frontend behavior, or configuration was edited. No commit or push was made, as requested.
+- During the initial acceptance run, only `backend/tests/live_smoke.py` and this report were changed; that run made no application-code/config changes and no commit or push.
+- In the separate follow-up, password-reset application code and documentation were changed. Commits `3076a53` and `7f9b9a3` were pushed to `origin/main`; the verified main head is `7f9b9a3126ee139f8af722d023a7b4451ecefe0a`.
+- Follow-up local results: backend **132 passed**, 8 warnings; frontend **43 passed**, 0 failed; production frontend build **passed**.
+- The password-reset implementation was tested locally with a fake SMTP transport. Real SMTP delivery and a live password reset remain **UNTESTED**; no production reset request or email was sent. No shared login credentials were added to the repository.
 - The active worktree branch is `varshini-r1181-krikbuzz-live-acceptance`.
 
-## Follow-up password-reset changes (local only)
+## Follow-up password-reset changes (local tests; live reset untested)
 
 - Final backend run: `Set-Location backend; python -m pytest -q --tb=no` — **132 passed**, 8 warnings.
 - Final frontend run: `Set-Location frontend; node --test tests/*.test.ts` — **43 passed**, 0 failed.
