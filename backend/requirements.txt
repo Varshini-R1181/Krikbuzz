@@ -12,3 +12,4 @@ requests==2.34.2
 pytest==8.4.2
 pytest-asyncio==0.26.0
 httpx==0.29.0
+redis==8.2.1

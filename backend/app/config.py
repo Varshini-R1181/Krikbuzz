@@ -28,6 +28,7 @@ class Settings:
     enable_simulator: bool = True
     ws_client_queue_size: int = 100
     ws_send_timeout_seconds: float = 2.0
+    redis_url: str = ""
     llm_provider: str = ""
     gemini_api_key: str = ""
     gemini_model: str = DEFAULT_GEMINI_MODEL
@@ -87,6 +88,7 @@ def load_settings() -> Settings:
     enable_simulator = _parse_bool(os.getenv("ENABLE_SIMULATOR", "true"), default=True)
     ws_client_queue_size = int(os.getenv("WS_CLIENT_QUEUE_SIZE", "100"))
     ws_send_timeout_seconds = float(os.getenv("WS_SEND_TIMEOUT_SECONDS", "2.0"))
+    redis_url = os.getenv("REDIS_URL", "").strip()
     llm_provider = os.getenv("LLM_PROVIDER", "").strip().lower()
     gemini_api_key = os.getenv("GEMINI_API_KEY", "").strip()
     gemini_model = os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
@@ -127,6 +129,7 @@ def load_settings() -> Settings:
         enable_simulator=enable_simulator,
         ws_client_queue_size=ws_client_queue_size,
         ws_send_timeout_seconds=ws_send_timeout_seconds,
+        redis_url=redis_url,
         llm_provider=llm_provider,
         gemini_api_key=gemini_api_key,
         gemini_model=gemini_model,

@@ -51,6 +51,22 @@ class WebSocketHub:
         self.send_timeout_seconds = send_timeout_seconds
         self.max_replay_buffer_size = max_replay_buffer_size
         self._clients: dict[str, set[ClientConnection]] = defaultdict(set)
+        self._last_ball_seq: dict[str, int] = {}
+        self._redis_bridge: Any = None
+
+    def set_redis_bridge(self, bridge: Any | None) -> None:
+        self._redis_bridge = bridge
+
+    def last_ball_seq(self, match_id: str) -> int:
+        return self._last_ball_seq.get(match_id, 0)
+
+    def min_client_seq(self, match_id: str) -> int | None:
+        clients = [c.last_sent_seq for c in self._clients.get(match_id, ()) if not c.closed]
+        return min(clients) if clients else None
+
+    def seed_last_ball_seq(self, match_id: str, seq: int) -> None:
+        if seq > self._last_ball_seq.get(match_id, 0):
+            self._last_ball_seq[match_id] = seq
 
     def client_count(self, match_id: str | None = None) -> int:
         if match_id is not None:
@@ -111,7 +127,19 @@ class WebSocketHub:
                     return
 
     def broadcast(self, match_id: str, message: dict[str, Any]) -> None:
-        """Non-blocking fan-out to every client subscribed to `match_id`."""
+        """Non-blocking fan-out locally and (when configured) to Redis pub/sub."""
+        self.broadcast_local(match_id, message)
+        if self._redis_bridge is not None:
+            self._redis_bridge.enqueue_publish(match_id, message)
+
+    def broadcast_local(self, match_id: str, message: dict[str, Any]) -> None:
+        """Non-blocking fan-out to local clients subscribed to `match_id`."""
+        is_ball = message.get("type") == "ball"
+        if is_ball:
+            seq = int(message["seq"])
+            if seq > self._last_ball_seq.get(match_id, 0):
+                self._last_ball_seq[match_id] = seq
+
         clients = list(self._clients.get(match_id, ()))
         for client in clients:
             if client.closed:
@@ -126,7 +154,6 @@ class WebSocketHub:
                 else:
                     client.replay_buffer.append(message)
             else:
-                is_ball = message.get("type") == "ball"
                 if is_ball:
                     seq = int(message["seq"])
                     if seq <= client.last_sent_seq:

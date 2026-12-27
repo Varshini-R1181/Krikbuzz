@@ -12,13 +12,14 @@ from app import models  # noqa: F401 - register ORM tables with Base.metadata
 from app.auth import hash_password
 from app.commentary import CommentaryWorker
 from app.config import Settings, load_settings
-from app.cricket import DEMO_MATCH_ID
+from app.cricket import DEMO_MATCH_ID, TEAMS_BY_MATCH
 from app.db import Base, make_engine, make_session_factory
 from app.demo_match import DEMO_MATCH_SCRIPT
 from app.llm import LLMClient
 from app.mailer import build_password_reset_mailer
 from app.models import User
 from app.rate_limit import SlidingWindowRateLimiter
+from app.redis_hub import RedisPubSubBridge
 from app.routes import ask as ask_routes
 from app.routes import auth as auth_routes
 from app.routes import chat as chat_routes
@@ -26,7 +27,7 @@ from app.routes import health as health_routes
 from app.routes import matches as matches_routes
 from app.routes import predictions as predictions_routes
 from app.routes import ws as ws_routes
-from app.simulator import MatchSimulator
+from app.simulator import MatchSimulator, get_match_balls_since
 from app.summaries import InningsSummaryWorker
 from app.ws_hub import WebSocketHub
 
@@ -114,6 +115,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await conn.run_sync(Base.metadata.create_all)
         await seed_admin(session_factory, cfg)
         await simulator.initialize()
+        hub.seed_last_ball_seq(DEMO_MATCH_ID, simulator.last_seq)
+
+        redis_bridge: RedisPubSubBridge | None = None
+        if cfg.redis_url:
+            async def _recover_missed(match_id: str, since: int) -> list[dict]:
+                return await get_match_balls_since(session_factory, match_id, since)
+
+            redis_bridge = RedisPubSubBridge(
+                redis_url=cfg.redis_url,
+                hub=hub,
+                match_ids=TEAMS_BY_MATCH.keys(),
+                recover_missed_balls=_recover_missed,
+            )
+            hub.set_redis_bridge(redis_bridge)
+            redis_bridge.start()
+        app.state.redis_bridge = redis_bridge
+
         commentary_worker.start()
         summary_worker.start()
         if cfg.enable_simulator:
@@ -125,6 +143,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await simulator.stop()
             await summary_worker.stop()
             await commentary_worker.stop()
+            if redis_bridge is not None:
+                hub.set_redis_bridge(None)
+                await redis_bridge.stop()
             await hub.close_all()
             await engine.dispose()
 

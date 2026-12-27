@@ -287,6 +287,11 @@ class MatchSimulator:
         """Advisory lock key shared with predictions on PostgreSQL."""
         return self._pg_lock_key
 
+    @property
+    def last_seq(self) -> int:
+        """Last persisted delivery sequence number."""
+        return self._last_seq
+
     async def initialize(self) -> None:
         """Resume sequence counter from max(seq) so seq never resets across restarts."""
         async with self._lock:
