@@ -16,6 +16,83 @@
   --extra-bg: rgba(245, 201, 91, 0.15);
 }
 
+@media (min-width: 680px) {
+  .top-bar {
+    padding-right: max(1.5rem, env(safe-area-inset-right));
+    padding-left: max(1.5rem, env(safe-area-inset-left));
+  }
+
+  .main-content {
+    padding: 1.25rem;
+  }
+
+  .feed-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+
+  .feed-section-heading,
+  .feed-list > .summary-card {
+    grid-column: 1 / -1;
+  }
+
+  .feed-entry {
+    min-width: 0;
+  }
+}
+
+@media (min-width: 960px) {
+  .match-workspace {
+    display: grid;
+    grid-template-columns: minmax(300px, 0.76fr) minmax(0, 1.6fr);
+    align-items: start;
+    gap: 1.25rem;
+    padding: 1.25rem;
+  }
+
+  .sticky-head {
+    position: sticky;
+    top: max(1rem, env(safe-area-inset-top));
+    min-width: 0;
+    overflow: hidden;
+    border: 1px solid rgba(167, 183, 194, 0.17);
+    border-radius: 16px;
+    box-shadow: 0 18px 45px rgba(0, 0, 0, 0.18);
+  }
+
+  .main-content {
+    min-width: 0;
+    padding: 0;
+  }
+
+  .feed-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1440px) {
+  .match-workspace {
+    grid-template-columns: minmax(340px, 0.72fr) minmax(0, 1.8fr);
+    gap: 1.75rem;
+    padding: 1.75rem 2rem;
+  }
+
+  .main-content {
+    padding: 0;
+  }
+
+  .feed-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.85rem;
+  }
+
+  .feed-section-heading,
+  .feed-list > .summary-card {
+    grid-column: 1 / -1;
+  }
+}
+
 .ball-runs {
   flex: 0 0 auto;
   display: inline-flex;
@@ -36,9 +113,16 @@
   box-sizing: border-box;
 }
 
+html {
+  min-width: 320px;
+  scroll-padding-block: 1rem calc(1rem + env(safe-area-inset-bottom));
+}
+
 body {
   margin: 0;
+  min-width: 320px;
   min-height: 100vh;
+  min-height: 100dvh;
   background:
     radial-gradient(ellipse at 50% -20%, rgba(40, 76, 62, 0.36), transparent 55%),
     var(--bg);
@@ -64,13 +148,13 @@ main:focus-visible {
 }
 
 .app-shell {
-  width: 100%;
-  max-width: 720px;
+  width: min(100%, 1680px);
   margin: 0 auto;
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
-  padding-bottom: 2rem;
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
   background: rgba(8, 19, 31, 0.68);
   box-shadow: 0 0 80px rgba(0, 0, 0, 0.22);
 }
@@ -82,7 +166,11 @@ main:focus-visible {
   justify-content: space-between;
   gap: 0.75rem;
   min-height: 64px;
-  padding: 0.65rem 1rem;
+  padding:
+    0.65rem
+    max(1rem, env(safe-area-inset-right))
+    0.65rem
+    max(1rem, env(safe-area-inset-left));
   border-bottom: 1px solid rgba(167, 183, 194, 0.11);
 }
 
@@ -155,7 +243,7 @@ main:focus-visible {
 
 .sticky-head {
   position: sticky;
-  top: 0;
+  top: env(safe-area-inset-top);
   z-index: 20;
   background: rgba(8, 19, 31, 0.97);
   border-bottom: 1px solid rgba(167, 183, 194, 0.17);
@@ -480,8 +568,14 @@ main:focus-visible {
 
 .main-content {
   width: 100%;
+  min-width: 0;
   padding: 1rem;
   outline: none;
+}
+
+.match-workspace {
+  min-width: 0;
+  flex: 1 0 auto;
 }
 
 .panel {
@@ -1171,12 +1265,21 @@ main:focus-visible {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 1rem;
+  padding:
+    max(1rem, env(safe-area-inset-top))
+    max(1rem, env(safe-area-inset-right))
+    max(1rem, env(safe-area-inset-bottom))
+    max(1rem, env(safe-area-inset-left));
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .modal-card {
   width: 100%;
   max-width: 380px;
+  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 2rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -1238,6 +1341,13 @@ main:focus-visible {
   border: 1px solid var(--border);
   background: var(--bg);
   padding: 0 0.75rem;
+  scroll-margin-block-end: calc(1rem + env(safe-area-inset-bottom));
+  font-size: 16px;
+}
+
+.ask-panel input {
+  font-size: 16px;
+  scroll-margin-block-end: calc(1rem + env(safe-area-inset-bottom));
 }
 
 .chat-form input:disabled {
@@ -1271,7 +1381,8 @@ main:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  max-height: 52vh;
+  max-height: min(52vh, 32rem);
+  max-height: min(52dvh, 32rem);
   overflow-y: auto;
   overscroll-behavior: contain;
   overflow-anchor: auto;
@@ -1548,7 +1659,11 @@ main:focus-visible {
 
 .app-footer {
   margin-top: auto;
-  padding: 1rem 0.875rem 0.25rem;
+  padding:
+    1rem
+    max(0.875rem, env(safe-area-inset-right))
+    max(0.5rem, env(safe-area-inset-bottom))
+    max(0.875rem, env(safe-area-inset-left));
   border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;

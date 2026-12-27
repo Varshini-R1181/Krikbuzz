@@ -643,19 +643,20 @@ function MatchApp({ onNavigate }: MatchAppProps) {
         )}
       </header>
 
-      <div className="sticky-head">
-        <Scoreboard
-          scorecard={scorecard}
-          loading={matchLoading}
-          error={matchError}
-          connectionStatus={connectionStatus}
-          onRetry={() => {
-            setMatchLoading(true);
-            void loadMatch();
-          }}
-        />
+      <div className="match-workspace">
+        <div className="sticky-head">
+          <Scoreboard
+            scorecard={scorecard}
+            loading={matchLoading}
+            error={matchError}
+            connectionStatus={connectionStatus}
+            onRetry={() => {
+              setMatchLoading(true);
+              void loadMatch();
+            }}
+          />
 
-        <nav className="tab-bar" role="tablist" aria-label="Match views">
+          <nav className="tab-bar" role="tablist" aria-label="Match views">
           {TABS.map((tab, index) => {
             const isActive = activeTab === tab.id;
             return (
@@ -686,10 +687,10 @@ function MatchApp({ onNavigate }: MatchAppProps) {
               </button>
             );
           })}
-        </nav>
-      </div>
+          </nav>
+        </div>
 
-      <main id="main-content" className="main-content" tabIndex={-1}>
+        <main id="main-content" className="main-content" tabIndex={-1}>
         {connectionStatus === "offline" && (
           <div className="offline-banner" role="status" aria-live="polite">
             {lastUpdatedAt
@@ -834,7 +835,8 @@ function MatchApp({ onNavigate }: MatchAppProps) {
             />
           )}
         </div>
-      </main>
+        </main>
+      </div>
 
       <LegalFooter activeRoute="match" onNavigate={onNavigate} />
 
