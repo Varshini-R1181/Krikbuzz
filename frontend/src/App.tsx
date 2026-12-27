@@ -12,6 +12,14 @@ import BrandMark from "./components/BrandMark";
 import OpeningIntro from "./components/OpeningIntro";
 import { resolveRoute, routePath, type AppRoute } from "./lib/routes";
 import {
+  applyTheme,
+  getInitialTheme,
+  getThemeToggleLabel,
+  readThemePreference,
+  saveThemePreference,
+  type Theme,
+} from "./lib/theme";
+import {
   fetchAuthConfig,
   fetchBallsWindow,
   fetchChat,
@@ -93,6 +101,10 @@ export default function App() {
   const [route, setRoute] = useState<AppRoute>(() =>
     typeof window !== "undefined" ? resolveRoute(window.location.pathname) : "match"
   );
+  const [theme, setTheme] = useState<Theme>(() => getInitialTheme());
+  const [hasExplicitTheme, setHasExplicitTheme] = useState(
+    () => readThemePreference() !== null
+  );
 
   useEffect(() => {
     const onPopState = () => {
@@ -101,6 +113,23 @@ export default function App() {
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
+
+  useEffect(() => {
+    const preference = window.matchMedia("(prefers-color-scheme: dark)");
+    const updateFromSystem = (event: MediaQueryListEvent) => {
+      if (!hasExplicitTheme) setTheme(event.matches ? "dark" : "light");
+    };
+    preference.addEventListener("change", updateFromSystem);
+    return () => preference.removeEventListener("change", updateFromSystem);
+  }, [hasExplicitTheme]);
+
+  useEffect(() => {
+    applyTheme(theme);
+    const color = getComputedStyle(document.documentElement)
+      .getPropertyValue("--browser-theme-color")
+      .trim();
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", color);
+  }, [theme]);
 
   const navigate = useCallback((nextRoute: AppRoute) => {
     const targetPath = routePath(nextRoute);
@@ -111,18 +140,28 @@ export default function App() {
     window.scrollTo(0, 0);
   }, []);
 
+  const toggleTheme = useCallback(() => {
+    const nextTheme = theme === "dark" ? "light" : "dark";
+    applyTheme(nextTheme);
+    setTheme(nextTheme);
+    setHasExplicitTheme(true);
+    saveThemePreference(nextTheme);
+  }, [theme]);
+
   if (route === "privacy" || route === "terms") {
     return <LegalPage page={route} onNavigate={navigate} />;
   }
 
-  return <MatchApp onNavigate={navigate} />;
+  return <MatchApp onNavigate={navigate} theme={theme} onToggleTheme={toggleTheme} />;
 }
 
 interface MatchAppProps {
   onNavigate: (route: AppRoute) => void;
+  theme: Theme;
+  onToggleTheme: () => void;
 }
 
-function MatchApp({ onNavigate }: MatchAppProps) {
+function MatchApp({ onNavigate, theme, onToggleTheme }: MatchAppProps) {
   const [initialSnapshot] = useState(() => loadOfflineSnapshot());
   const [activeTab, setActiveTab] = useState<TabId>("feed");
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -727,22 +766,42 @@ function MatchApp({ onNavigate }: MatchAppProps) {
           </span>
         </div>
 
-        {user ? (
-          <div className="user-controls">
-            <span className="user-name">{user.name}</span>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={handleLogout}>
-              Sign out
-            </button>
-          </div>
-        ) : (
+        <div className="top-bar-actions">
           <button
             type="button"
-            className="btn btn-primary btn-sm"
-            onClick={() => setAuthModalOpen(true)}
+            className="btn btn-secondary btn-icon theme-toggle"
+            aria-label={getThemeToggleLabel(theme)}
+            aria-pressed={theme === "dark"}
+            onClick={onToggleTheme}
           >
-            Sign in
+            {theme === "dark" ? (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                <path d="M20.8 14.2A8.5 8.5 0 0 1 9.8 3.2 8.7 8.7 0 1 0 20.8 14.2Z" />
+              </svg>
+            )}
           </button>
-        )}
+          {user ? (
+            <div className="user-controls">
+              <span className="user-name">{user.name}</span>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={handleLogout}>
+                Sign out
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => setAuthModalOpen(true)}
+            >
+              Sign in
+            </button>
+          )}
+        </div>
       </header>
 
       <div className={`match-workspace${sidebarCollapsed ? " match-workspace-collapsed" : ""}`}>
