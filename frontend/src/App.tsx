@@ -3,9 +3,12 @@ import AskTab from "./components/AskTab";
 import AuthModal from "./components/AuthModal";
 import ChatTab from "./components/ChatTab";
 import FeedTab from "./components/FeedTab";
+import LegalFooter from "./components/LegalFooter";
+import LegalPage from "./components/LegalPage";
 import PredictTab from "./components/PredictTab";
 import Scoreboard from "./components/Scoreboard";
 import TableTab from "./components/TableTab";
+import { resolveRoute, routePath, type AppRoute } from "./lib/routes";
 import {
   fetchBallsWindow,
   fetchChat,
@@ -59,6 +62,39 @@ const TABS: { id: TabId; label: string }[] = [
 ];
 
 export default function App() {
+  const [route, setRoute] = useState<AppRoute>(() =>
+    typeof window !== "undefined" ? resolveRoute(window.location.pathname) : "match"
+  );
+
+  useEffect(() => {
+    const onPopState = () => {
+      setRoute(resolveRoute(window.location.pathname));
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  const navigate = useCallback((nextRoute: AppRoute) => {
+    const targetPath = routePath(nextRoute);
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({}, "", targetPath);
+    }
+    setRoute(nextRoute);
+    window.scrollTo(0, 0);
+  }, []);
+
+  if (route === "privacy" || route === "terms") {
+    return <LegalPage page={route} onNavigate={navigate} />;
+  }
+
+  return <MatchApp onNavigate={navigate} />;
+}
+
+interface MatchAppProps {
+  onNavigate: (route: AppRoute) => void;
+}
+
+function MatchApp({ onNavigate }: MatchAppProps) {
   const [initialSnapshot] = useState(() => loadOfflineSnapshot());
   const [activeTab, setActiveTab] = useState<TabId>("feed");
   const [scorecard, setScorecard] = useState<MatchScorecard | null>(
@@ -734,6 +770,8 @@ export default function App() {
           </div>
         )}
       </main>
+
+      <LegalFooter activeRoute="match" onNavigate={onNavigate} />
 
       <AuthModal
         open={authModalOpen}

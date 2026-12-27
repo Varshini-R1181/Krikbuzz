@@ -225,6 +225,12 @@ async def test_spa_serving_and_api_404(client):
     assert "Krikbuzz Test SPA" in deep.text
     assert deep.headers.get("cache-control") == "no-cache"
 
+    for public_path in ("/privacy", "/privacy/", "/terms", "/terms/"):
+        page = await client.get(public_path)
+        assert page.status_code == 200
+        assert "Krikbuzz Test SPA" in page.text
+        assert page.headers.get("cache-control") == "no-cache"
+
     asset = await client.get("/assets/app.js")
     assert asset.status_code == 200
     assert "console.log('ok')" in asset.text

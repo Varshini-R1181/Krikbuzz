@@ -85,9 +85,11 @@ test("formatOfflineTimestamp produces a readable non-empty string", () => {
 test("service worker policy caches app shell only and excludes API, auth, chat, predictions, ask, and POST", () => {
   const origin = "https://krikbuzz-igqj.onrender.com";
 
-  // App shell GETs are cached.
+  // App shell GETs are cached (including public SPA routes /privacy and /terms).
   assert.equal(shouldCacheAppShellUrl("/", "GET", origin), true);
   assert.equal(shouldCacheAppShellUrl("/index.html", "GET", origin), true);
+  assert.equal(shouldCacheAppShellUrl("/privacy", "GET", origin), true);
+  assert.equal(shouldCacheAppShellUrl("/terms", "GET", origin), true);
   assert.equal(shouldCacheAppShellUrl("/manifest.webmanifest", "GET", origin), true);
   assert.equal(shouldCacheAppShellUrl("/icons/icon-192.png", "GET", origin), true);
   assert.equal(shouldCacheAppShellUrl("/assets/index-abc123.js", "GET", origin), true);
