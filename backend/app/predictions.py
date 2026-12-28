@@ -10,6 +10,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cricket import MAX_LEGAL_BALLS, MAX_OVERS, MAX_WICKETS, ball_total_runs
+from app.cycle_cache import CurrentCycleCache
 from app.models import Ball, Prediction, User
 from app.simulator import derive_next_state
 
@@ -110,7 +111,10 @@ def classify_window_mismatch(
 async def load_current_cycle_balls(
     session: AsyncSession,
     match_id: str,
+    cycle_cache: CurrentCycleCache | None = None,
 ) -> tuple[int, list[Ball]]:
+    if cycle_cache is not None:
+        return await cycle_cache.load(match_id, session=session)
     latest_cycle = await session.scalar(
         select(func.max(Ball.cycle)).where(Ball.match_id == match_id)
     )
@@ -127,18 +131,21 @@ async def score_completed_overs(
     session: AsyncSession,
     match_id: str,
     cycle: int,
+    cycle_balls: list[Ball] | None = None,
 ) -> int:
     """Idempotently score all unscored predictions for completed overs in `cycle`.
 
     An over is complete once it has 6 legal balls, or when its innings ends early
     (all-out at 10 wickets, 20 overs, or target passed in innings 2).
+    When `cycle_balls` is supplied by the simulator, skips re-querying `balls`.
     """
-    result = await session.execute(
-        select(Ball)
-        .where(Ball.match_id == match_id, Ball.cycle == cycle)
-        .order_by(Ball.seq.asc())
-    )
-    cycle_balls = list(result.scalars().all())
+    if cycle_balls is None:
+        result = await session.execute(
+            select(Ball)
+            .where(Ball.match_id == match_id, Ball.cycle == cycle)
+            .order_by(Ball.seq.asc())
+        )
+        cycle_balls = list(result.scalars().all())
     if not cycle_balls:
         return 0
 

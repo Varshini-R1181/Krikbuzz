@@ -25,6 +25,7 @@ from app.cricket import (
     compute_scorecard,
     runs_that_rotate_strike,
 )
+from app.cycle_cache import CurrentCycleCache
 from app.demo_match import DEMO_MATCH_SCRIPT, delivery_content_key, pick_bowler, script_hash
 from app.models import Ball
 from app.ws_hub import WebSocketHub
@@ -253,6 +254,7 @@ class MatchSimulator:
         commentary_worker: Any = None,
         summary_worker: Any = None,
         script: tuple[dict[str, Any], ...] | list[dict[str, Any]] | None = None,
+        cycle_cache: CurrentCycleCache | None = None,
     ) -> None:
         self.session_factory = session_factory
         self.hub = hub
@@ -262,6 +264,7 @@ class MatchSimulator:
         self.summary_worker = summary_worker
         self.script = list(script) if script is not None else list(DEMO_MATCH_SCRIPT)
         self.script_hash = script_hash(self.script) if self.script else ""
+        self.cycle_cache = cycle_cache if cycle_cache is not None else CurrentCycleCache()
         self._rng = random.Random(seed)
         self._lock = asyncio.Lock()
         self._task: asyncio.Task[None] | None = None
@@ -275,6 +278,7 @@ class MatchSimulator:
     def _reset_cached_state(self) -> None:
         """Discard all cached simulator state so the next tick rebuilds from DB."""
         self._last_seq = 0
+        self.cycle_cache.invalidate(self.match_id)
         self._initialized = False
 
     @property
@@ -373,21 +377,25 @@ class MatchSimulator:
                             {"lock_key": self._pg_lock_key},
                         )
 
-                    # Always derive next_seq and cycle state from DB so external writers never wedge us.
-                    db_max_seq = await session.scalar(select(func.max(Ball.seq)))
-                    self._last_seq = int(db_max_seq or 0)
+                    # Keep the cheap max(seq) check every tick; reload full cycle balls only when
+                    # cache is empty or db_max_seq differs (restart, rollback, or another instance).
+                    db_max_seq = int((await session.scalar(select(func.max(Ball.seq)))) or 0)
+                    self._last_seq = db_max_seq
 
-                    latest_cycle = await session.scalar(
-                        select(func.max(Ball.cycle)).where(Ball.match_id == self.match_id)
-                    )
-                    current_cycle = int(latest_cycle or 1)
-
-                    result = await session.execute(
-                        select(Ball)
-                        .where(Ball.match_id == self.match_id, Ball.cycle == current_cycle)
-                        .order_by(Ball.seq.asc())
-                    )
-                    cycle_balls = list(result.scalars().all())
+                    cached = self.cycle_cache.get_if_fresh(self.match_id, db_max_seq)
+                    if cached is not None:
+                        current_cycle, cycle_balls = cached
+                    else:
+                        latest_cycle = await session.scalar(
+                            select(func.max(Ball.cycle)).where(Ball.match_id == self.match_id)
+                        )
+                        current_cycle = int(latest_cycle or 1)
+                        result = await session.execute(
+                            select(Ball)
+                            .where(Ball.match_id == self.match_id, Ball.cycle == current_cycle)
+                            .order_by(Ball.seq.asc())
+                        )
+                        cycle_balls = list(result.scalars().all())
                     state = derive_next_state(cycle_balls, current_cycle, self.match_id)
 
                     if delivery_override is not None:
@@ -435,14 +443,30 @@ class MatchSimulator:
                             )
                         )
 
+                    all_cycle_balls = (
+                        [ball]
+                        if delivery["cycle"] > current_cycle
+                        else [*cycle_balls, ball]
+                    )
+
                     await session.flush()
-                    # Score any newly completed over inside the same transaction (idempotent).
+                    # Score any newly completed over inside the same transaction (idempotent),
+                    # reusing the in-memory cycle ball list instead of re-querying `balls`.
                     from app.predictions import score_completed_overs
 
-                    await score_completed_overs(session, self.match_id, delivery["cycle"])
+                    await score_completed_overs(
+                        session,
+                        self.match_id,
+                        delivery["cycle"],
+                        cycle_balls=all_cycle_balls,
+                    )
 
                     await session.commit()
+                    # Update shared cache ONLY after commit succeeds.
                     self._last_seq = next_seq
+                    self.cycle_cache.store(
+                        self.match_id, delivery["cycle"], next_seq, all_cycle_balls
+                    )
                     self._initialized = True
                 except Exception:
                     with contextlib.suppress(Exception):
@@ -451,11 +475,6 @@ class MatchSimulator:
                     raise
 
             # Detect whether this delivery just completed its innings.
-            all_cycle_balls = (
-                [ball]
-                if delivery["cycle"] > current_cycle
-                else [*cycle_balls, ball]
-            )
             post_state = derive_next_state(all_cycle_balls, delivery["cycle"], self.match_id)
             innings_ended = (
                 post_state.innings != delivery["innings"]
@@ -516,19 +535,25 @@ async def get_match_balls_since(
 async def get_match_summary(
     session_factory: async_sessionmaker[AsyncSession],
     match_id: str,
+    cycle_cache: CurrentCycleCache | None = None,
 ) -> dict[str, Any]:
     team_a, team_b = TEAMS_BY_MATCH[match_id]
-    async with session_factory() as session:
-        latest_cycle = await session.scalar(
-            select(func.max(Ball.cycle)).where(Ball.match_id == match_id)
+    if cycle_cache is not None:
+        current_cycle, cycle_balls = await cycle_cache.load(
+            match_id, session_factory=session_factory
         )
-        current_cycle = int(latest_cycle or 1)
-        result = await session.execute(
-            select(Ball)
-            .where(Ball.match_id == match_id, Ball.cycle == current_cycle)
-            .order_by(Ball.seq.asc())
-        )
-        cycle_balls = list(result.scalars().all())
+    else:
+        async with session_factory() as session:
+            latest_cycle = await session.scalar(
+                select(func.max(Ball.cycle)).where(Ball.match_id == match_id)
+            )
+            current_cycle = int(latest_cycle or 1)
+            result = await session.execute(
+                select(Ball)
+                .where(Ball.match_id == match_id, Ball.cycle == current_cycle)
+                .order_by(Ball.seq.asc())
+            )
+            cycle_balls = list(result.scalars().all())
 
     scorecard = compute_scorecard(cycle_balls, match_id=match_id, cycle=current_cycle)
     return {

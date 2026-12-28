@@ -13,6 +13,7 @@ from app.auth import hash_password
 from app.commentary import CommentaryWorker
 from app.config import Settings, load_settings
 from app.cricket import DEMO_MATCH_ID, TEAMS_BY_MATCH
+from app.cycle_cache import CurrentCycleCache
 from app.db import Base, make_engine, make_session_factory
 from app.demo_match import DEMO_MATCH_SCRIPT
 from app.llm import LLMClient
@@ -75,6 +76,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             llm_client=llm,
             script=DEMO_MATCH_SCRIPT,
         )
+        cycle_cache = CurrentCycleCache()
         simulator = MatchSimulator(
             session_factory=session_factory,
             hub=hub,
@@ -83,12 +85,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             commentary_worker=commentary_worker,
             summary_worker=summary_worker,
             script=DEMO_MATCH_SCRIPT,
+            cycle_cache=cycle_cache,
         )
 
         app.state.settings = cfg
         app.state.password_reset_mailer = build_password_reset_mailer(cfg)
         app.state.engine = engine
         app.state.session_factory = session_factory
+        app.state.cycle_cache = cycle_cache
         app.state.hub = hub
         app.state.simulator = simulator
         app.state.llm = llm

@@ -39,9 +39,12 @@ async def create_prediction(
     # Share the simulator's delivery lock so window check and insert are atomic
     # with the first delivery locking that over.
     simulator = request.app.state.simulator
+    cycle_cache = request.app.state.cycle_cache
     async with simulator.lock:
         await acquire_prediction_lock(db, simulator.pg_lock_key)
-        current_cycle, cycle_balls = await load_current_cycle_balls(db, match_id)
+        current_cycle, cycle_balls = await load_current_cycle_balls(
+            db, match_id, cycle_cache=cycle_cache
+        )
         window = get_open_prediction_window(cycle_balls, current_cycle, match_id)
 
         if body.innings != window.innings or body.over != window.over:
@@ -83,13 +86,20 @@ async def create_prediction(
 @router.get("/{match_id}/leaderboard")
 async def leaderboard(
     match_id: str,
-    db: AsyncSession = Depends(get_db),
+    request: Request,
 ) -> dict:
     ensure_match_exists(match_id)
 
-    current_cycle, cycle_balls = await load_current_cycle_balls(db, match_id)
+    session_factory = request.app.state.session_factory
+    cycle_cache = request.app.state.cycle_cache
+    # Load cached/fresh cycle balls before acquiring a session for the leaderboard query
+    # so concurrent waiters never hold DB pool connections across cache reloads.
+    current_cycle, cycle_balls = await cycle_cache.load(
+        match_id, session_factory=session_factory
+    )
     window = get_open_prediction_window(cycle_balls, current_cycle, match_id)
-    rows = await get_leaderboard(db, match_id)
+    async with session_factory() as db:
+        rows = await get_leaderboard(db, match_id)
 
     return {
         "leaderboard": rows,

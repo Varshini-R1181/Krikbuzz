@@ -12,8 +12,9 @@ router = APIRouter(prefix="/api/matches", tags=["matches"])
 @router.get("")
 async def list_matches(request: Request) -> dict:
     session_factory = request.app.state.session_factory
+    cycle_cache = request.app.state.cycle_cache
     matches = [
-        await get_match_summary(session_factory, match_id)
+        await get_match_summary(session_factory, match_id, cycle_cache=cycle_cache)
         for match_id in TEAMS_BY_MATCH
     ]
     return {"matches": matches}
